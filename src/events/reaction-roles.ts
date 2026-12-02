@@ -1,11 +1,10 @@
 import { EmbedBuilder, Events, type MessageReaction, type PartialMessageReaction, type PartialUser, type User } from "discord.js";
 import type { ArBot } from "../client.js";
-import { config } from "../config.js";
+import { mainSetting } from "../db.js";
 import { Colors } from "../utils/embeds.js";
 
 function getEntryByEmoji(emoji: string) {
-  if (!config.reactionRoles) return undefined;
-  return Object.values(config.reactionRoles.roles).find((r) => r.emoji === emoji);
+  return mainSetting("reactionRoles")?.roles.find((r) => r.emoji === emoji);
 }
 
 async function resolveReaction(reaction: MessageReaction | PartialMessageReaction) {
@@ -20,7 +19,7 @@ async function resolveReaction(reaction: MessageReaction | PartialMessageReactio
 }
 
 export async function publishRoleMessage(client: ArBot): Promise<void> {
-  const rc = config.reactionRoles;
+  const rc = mainSetting("reactionRoles");
   if (!rc || !rc.channelId) {
     console.warn("[ReactionRoles] No reactionRoles config or channelId - skipping");
     return;
@@ -33,7 +32,7 @@ export async function publishRoleMessage(client: ArBot): Promise<void> {
     return;
   }
 
-  const lines = Object.values(rc.roles).map(
+  const lines = rc.roles.map(
     (r) => `${r.emoji}  -  **${r.label}**`
   );
 
@@ -52,7 +51,7 @@ export async function publishRoleMessage(client: ArBot): Promise<void> {
     ? await existing.edit({ embeds: [embed] })
     : await channel.send({ embeds: [embed] });
 
-  for (const entry of Object.values(rc.roles)) {
+  for (const entry of rc.roles) {
     const already = target.reactions.cache.some(
       (r) => r.emoji.name === entry.emoji && r.me
     );
@@ -71,7 +70,7 @@ export const messageReactionAdd = {
     const resolved = await resolveReaction(reaction);
     if (!resolved || user.bot) return;
 
-    const rc = config.reactionRoles;
+    const rc = mainSetting("reactionRoles");
     if (!rc || resolved.message.channelId !== rc.channelId) return;
 
     const emoji = resolved.emoji.name;
@@ -98,7 +97,7 @@ export const messageReactionRemove = {
     const resolved = await resolveReaction(reaction);
     if (!resolved || user.bot) return;
 
-    const rc = config.reactionRoles;
+    const rc = mainSetting("reactionRoles");
     if (!rc || resolved.message.channelId !== rc.channelId) return;
 
     const emoji = resolved.emoji.name;

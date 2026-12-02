@@ -1,9 +1,8 @@
-import { config } from "../config.js";
 import type { CategoryResponse } from "../types/api.js";
 import { TTLCache } from "./cache.js";
 import { apiGet } from "./client.js";
 
-const cache = new TTLCache<CategoryResponse[]>(config.api.cacheTtlMs);
+const cache = new TTLCache<CategoryResponse[]>(3_600_000);
 
 export async function getCategories(): Promise<CategoryResponse[]> {
   const cached = cache.get();

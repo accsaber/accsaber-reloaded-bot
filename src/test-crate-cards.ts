@@ -10,18 +10,10 @@ import type {
   ItemResponse,
   UnusualEffectRef,
 } from "./types/api.js";
-import type { CrateFeedConfig } from "./types/config.js";
+import { CRATE_RULES } from "./presets.js";
 import { renderCrateCard } from "./utils/crate-card-renderer.js";
 
-const CFG: CrateFeedConfig = {
-  enabled: true,
-  channelId: "0",
-  rarities: ["legendary", "mythic"],
-  postOnModifier: true,
-  ignoredModifiers: ["normal", "founders"],
-  messageTemplate: "Pulled {article} {rarity} {itemType} from {crateName}!",
-  unusualSubtitleTemplate: "And it's unusual, with the {effectName} effect!",
-};
+const CFG = CRATE_RULES;
 
 const PLAYER_ID = "76561198012241978";
 

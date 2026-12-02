@@ -15,34 +15,10 @@ import type {
   CampaignFeedFrame,
   CampaignProgressResponse,
 } from "./types/api.js";
-import type { CampaignFeedConfig } from "./types/config.js";
+import { CAMPAIGN_RULES } from "./presets.js";
 import { renderCampaignCard } from "./utils/campaign-card-renderer.js";
 
-const CFG: CampaignFeedConfig = {
-  enabled: true,
-  channelId: "0",
-  maxCompletedAgeSeconds: 600,
-  rules: {
-    sealMilestone: {
-      enabled: true,
-      campaignSlug: "acc-champ-community-campaign",
-      labels: ["Mercenary", "Acc Champ", "Elder", "God", "Celestial"],
-      messageTemplate: "Earned a seal in {campaignName}!",
-      color: "#f59e0b",
-    },
-    milestone: {
-      enabled: true,
-      ignoredLabels: ["start"],
-      messageTemplate: "Hit a checkpoint in {campaignName}!",
-      color: "#a855f7",
-    },
-    completion: {
-      enabled: true,
-      messageTemplate: "Finished a whole campaign by {creatorName}!",
-      color: "#22c55e",
-    },
-  },
-};
+const CFG = CAMPAIGN_RULES;
 
 const API = process.env.ACCSABER_API ?? "https://api.accsaber.com/v1";
 const SLUG = process.env.TEST_CAMPAIGN_SLUG ?? "acc-champ-community-campaign";
@@ -235,7 +211,7 @@ async function main() {
 
   const completionOfficial = completionFrame(completed);
   console.log(
-    `Official completion announceable: ${isAnnounceableCompletion(completionOfficial, CFG)}`
+    `Official completion announceable: ${isAnnounceableCompletion(completionOfficial)}`
   );
   await render(
     "completion-official",
@@ -253,7 +229,7 @@ async function main() {
     official: false,
   });
   console.log(
-    `Draft completion announceable: ${isAnnounceableCompletion(draftFrame, CFG)}`
+    `Draft completion announceable: ${isAnnounceableCompletion(draftFrame)}`
   );
 
   const noProgressFrame = completionFrame(completed, {

@@ -69,6 +69,13 @@ export function errorEmbed(title: string, description: string): EmbedBuilder {
     .setDescription(description);
 }
 
+export function infoEmbed(title: string, description: string): EmbedBuilder {
+  return new EmbedBuilder()
+    .setColor(Colors.semantic.info)
+    .setTitle(title)
+    .setDescription(description);
+}
+
 export function linkPromptEmbed(intro: string): EmbedBuilder {
   return errorEmbed(
     "Account Not Linked",

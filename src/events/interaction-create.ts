@@ -1,25 +1,12 @@
 import { DiscordAPIError, Events, MessageFlags } from "discord.js";
 import type { ArBot } from "../client.js";
 import type { Interaction } from "discord.js";
-import { config } from "../config.js";
 import { errorEmbed } from "../utils/embeds.js";
 
 export default {
   name: Events.InteractionCreate,
   async execute(interaction: Interaction) {
     if (!interaction.isChatInputCommand()) return;
-
-    if (
-      config.allowedChannels.length > 0 &&
-      interaction.channelId &&
-      !config.allowedChannels.includes(interaction.channelId)
-    ) {
-      await interaction.reply({
-        embeds: [errorEmbed("Not Allowed", "Commands are not available in this channel.")],
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
 
     const client = interaction.client as ArBot;
     const command = client.commands.get(interaction.commandName);

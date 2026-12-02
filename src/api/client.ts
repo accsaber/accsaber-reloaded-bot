@@ -1,4 +1,5 @@
-import { config } from "../config.js";
+import { API_BASE_URL } from "../env.js";
+import { applicationToken } from "./application.js";
 
 export class ApiError extends Error {
   constructor(
@@ -15,7 +16,7 @@ export class ApiError extends Error {
 }
 
 export interface RequestOptions {
-  serviceAuth?: boolean;
+  asApplication?: boolean;
 }
 
 async function request<T>(
@@ -24,7 +25,7 @@ async function request<T>(
   body?: unknown,
   options?: RequestOptions
 ): Promise<T> {
-  const url = `${config.api.baseUrl}${path}`;
+  const url = `${API_BASE_URL}${path}`;
   const headers: Record<string, string> = {
     Accept: "application/json",
   };
@@ -33,12 +34,8 @@ async function request<T>(
     headers["Content-Type"] = "application/json";
   }
 
-  if (options?.serviceAuth) {
-    const token = process.env.SERVICE_API_KEY;
-    if (!token) {
-      throw new Error("SERVICE_API_KEY environment variable is required for this call");
-    }
-    headers["X-Service-Token"] = token;
+  if (options?.asApplication) {
+    headers.Authorization = `Bearer ${await applicationToken()}`;
   }
 
   const res = await fetch(url, {
@@ -74,4 +71,16 @@ export function apiPost<T>(
   options?: RequestOptions
 ): Promise<T> {
   return request<T>("POST", path, body, options);
+}
+
+export function apiPatch<T>(
+  path: string,
+  body: unknown,
+  options?: RequestOptions
+): Promise<T> {
+  return request<T>("PATCH", path, body, options);
+}
+
+export function apiDelete(path: string, options?: RequestOptions): Promise<void> {
+  return request<void>("DELETE", path, undefined, options);
 }

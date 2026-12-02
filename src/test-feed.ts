@@ -1,7 +1,6 @@
 import "dotenv/config";
-import { ArBot } from "./client.js";
+import { createClient } from "./client.js";
 import { registerEvents } from "./events/index.js";
-import { config } from "./config.js";
 import { ScoreFeed } from "./services/score-feed.js";
 import type { ScoreResponse } from "./types/api.js";
 import commands from "./commands/index.js";
@@ -117,38 +116,40 @@ const testName = process.argv[2];
 
 const token = process.env.BOT_TOKEN;
 if (!token) throw new Error("BOT_TOKEN required");
-if (!config.scoreFeed) throw new Error("scoreFeed config required");
+async function main(token: string): Promise<void> {
+  const client = await createClient(token);
+  client.commands = commands;
+  registerEvents(client);
 
-const client = new ArBot();
-client.commands = commands;
-registerEvents(client);
+  client.once("ready", async () => {
+    console.log(`Ready as ${client.user?.tag}\n`);
 
-client.once("ready", async () => {
-  console.log(`Ready as ${client.user?.tag}\n`);
+    const feed = new ScoreFeed(client);
+    const toRun = testName
+      ? TESTS.filter((t) => t.name.toLowerCase().includes(testName.toLowerCase()))
+      : TESTS;
 
-  const feed = new ScoreFeed(client);
-  const toRun = testName
-    ? TESTS.filter((t) => t.name.toLowerCase().includes(testName.toLowerCase()))
-    : TESTS;
-
-  if (toRun.length === 0) {
-    console.log("No matching tests. Available:");
-    TESTS.forEach((t, i) => console.log(`  ${i + 1}. ${t.name}`));
-    process.exit(1);
-  }
-
-  for (const test of toRun) {
-    console.log(`--- ${test.name} ---`);
-    try {
-      await feed.handleScore(test.score);
-      console.log("  Sent.\n");
-    } catch (err) {
-      console.error("  Error:", err, "\n");
+    if (toRun.length === 0) {
+      console.log("No matching tests. Available:");
+      TESTS.forEach((t, i) => console.log(`  ${i + 1}. ${t.name}`));
+      process.exit(1);
     }
-  }
 
-  console.log("Done. Exiting in 3s...");
-  setTimeout(() => process.exit(0), 3000);
-});
+    for (const test of toRun) {
+      console.log(`--- ${test.name} ---`);
+      try {
+        await feed.handleScore(test.score);
+        console.log("  Sent.\n");
+      } catch (err) {
+        console.error("  Error:", err, "\n");
+      }
+    }
 
-client.login(token);
+    console.log("Done. Exiting in 3s...");
+    setTimeout(() => process.exit(0), 3000);
+  });
+
+  await client.login(token);
+}
+
+main(token);

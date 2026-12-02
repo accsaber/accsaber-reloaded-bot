@@ -4,24 +4,17 @@ import {
   ButtonBuilder,
   ButtonStyle,
   type Client,
-  type TextChannel,
 } from "discord.js";
 import { getCategoryById } from "../api/categories.js";
-import {
-  configureCompletionStatsCache,
-  getCompletionStatsById,
-  getMilestoneHolders,
-} from "../api/milestones.js";
+import { getCompletionStatsById, getMilestoneHolders } from "../api/milestones.js";
 import { getUserLevel } from "../api/users.js";
-import { config } from "../config.js";
-import { feedChannel } from "./feed.js";
+import type { Preset } from "../db.js";
+import { EVERYTHING, MILESTONE_RULES, NORMAL_UP, QUIET_UP } from "../presets.js";
 import type {
   MilestoneCompletedPayload,
   MilestonePayloadEntry,
   MilestoneSetPayloadEntry,
-  MilestoneTier,
 } from "../types/api.js";
-import type { MilestoneFeedConfig } from "../types/config.js";
 import {
   renderMilestoneCard,
   renderMilestoneSetCard,
@@ -30,57 +23,81 @@ import {
   TIER_LABEL,
 } from "../utils/milestone-card-renderer.js";
 import { feedSearchLine, renderTemplate } from "../utils/templates.js";
+import { Dedupe, clanIdsOf, dispatch, isStale, type FeedMessage } from "./feed.js";
 
-const TIER_RANK: Record<MilestoneTier, number> = {
-  bronze: 0,
-  silver: 1,
-  gold: 2,
-  platinum: 3,
-  diamond: 4,
-  apex: 5,
-};
-
-const DEFAULT_MAX_PAYLOAD = 5;
-const DEFAULT_MAX_AGE_SEC = 600;
-const DEFAULT_MAX_PAYLOADS_PER_MINUTE = 15;
+const MAX_MILESTONES_PER_PAYLOAD = 5;
+const MAX_PAYLOADS_PER_MINUTE = 15;
 const BURST_WINDOW_MS = 60_000;
-const DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
-
-interface DedupeEntry {
-  expiresAt: number;
-}
-
-type MilestoneTriggerKind = "first" | "rare" | "diamond_plus";
 
 interface TriggerResult {
-  kind: MilestoneTriggerKind;
   title: string;
   subtitle?: string;
   color: string;
+  presets: readonly Preset[];
+}
+
+function profileRow(profileUrl: string): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setLabel("Profile").setStyle(ButtonStyle.Link).setURL(profileUrl)
+  );
+}
+
+async function milestoneMessage(card: MilestoneCardData): Promise<FeedMessage> {
+  const result = await renderMilestoneCard(card);
+  return {
+    content: feedSearchLine(
+      [card.user.name],
+      [card.milestone.title, TIER_LABEL[card.milestone.tier]],
+      [card.category?.name]
+    ),
+    files: [new AttachmentBuilder(result.image, { name: "milestone-feed.png" })],
+    components: [profileRow(result.profileUrl)],
+  };
+}
+
+async function setMessage(card: MilestoneSetCardData): Promise<FeedMessage> {
+  const result = await renderMilestoneSetCard(card);
+  return {
+    content: feedSearchLine([card.user.name], [card.set.title, "Set Complete"]),
+    files: [new AttachmentBuilder(result.image, { name: "milestone-set-feed.png" })],
+    components: [profileRow(result.profileUrl)],
+  };
+}
+
+function templateVars(
+  payload: MilestoneCompletedPayload,
+  milestone: MilestonePayloadEntry
+): Record<string, string> {
+  return {
+    milestoneType: milestone.type,
+    tier: milestone.tier,
+    playerName: payload.player.name,
+  };
+}
+
+function userRef(payload: MilestoneCompletedPayload): MilestoneCardData["user"] {
+  return {
+    id: payload.player.id,
+    name: payload.player.name,
+    country: payload.player.country ?? null,
+    avatarUrl: payload.player.cdnAvatarUrl ?? payload.player.avatarUrl ?? null,
+  };
 }
 
 export class MilestoneFeed {
-  private readonly cfg: MilestoneFeedConfig;
-  private readonly getChannel: () => Promise<TextChannel | null>;
-  private readonly dedupe = new Map<string, DedupeEntry>();
+  private readonly cfg = MILESTONE_RULES;
+  private readonly dedupe = new Dedupe();
   private readonly arrivals: number[] = [];
   private burstActive = false;
 
-  constructor(client: Client) {
-    this.cfg = config.milestoneFeed!;
-    this.getChannel = feedChannel(client, this.cfg.channelId);
-    configureCompletionStatsCache(this.cfg.completionStatsTtlSeconds * 1000);
-  }
+  constructor(private readonly client: Client) {}
 
   async handlePayload(payload: MilestoneCompletedPayload): Promise<void> {
-    if (!this.cfg.enabled) return;
-
     const milestones = payload.milestones ?? [];
     const sets = payload.sets ?? [];
     if (milestones.length === 0 && sets.length === 0) return;
 
-    const maxPayload = this.cfg.maxMilestonesPerPayload ?? DEFAULT_MAX_PAYLOAD;
-    if (milestones.length > maxPayload) {
+    if (milestones.length > MAX_MILESTONES_PER_PAYLOAD) {
       console.log(
         `[MilestoneFeed] Dropping backfill-shaped payload (milestones=${milestones.length}) for user ${payload.player.name}`
       );
@@ -88,139 +105,51 @@ export class MilestoneFeed {
     }
 
     if (this.isBurst()) return;
+    if (isStale(payload.completedAt)) return;
 
-    const maxAgeSec = this.cfg.maxCompletedAgeSeconds ?? DEFAULT_MAX_AGE_SEC;
-    const completedAtMs = Date.parse(payload.completedAt);
-    if (Number.isFinite(completedAtMs)) {
-      const ageSec = (Date.now() - completedAtMs) / 1000;
-      if (ageSec > maxAgeSec) {
-        console.log(
-          `[MilestoneFeed] Dropping stale payload (age=${Math.round(ageSec)}s) for user ${payload.player.name}`
-        );
-        return;
-      }
-    }
-
-    this.pruneDedupe();
-
-    const cards: MilestoneCardData[] = [];
-    const setCards: MilestoneSetCardData[] = [];
+    const { player } = payload;
+    const audience = { feed: "milestone" as const, playerId: player.id, clanIds: clanIdsOf(player) };
 
     for (const milestone of milestones) {
-      let trigger: TriggerResult | null = null;
-
-      let firstFired = false;
-      if (this.cfg.rules.firstCompletion.enabled) {
-        const result = await this.checkFirstCompletion(payload, milestone).catch((err) => {
-          console.error("[MilestoneFeed] Trigger check failed:", err);
-          return null;
-        });
-        if (result) {
-          trigger = result;
-          firstFired = true;
-        }
-      }
-
-      let rareFired = false;
-      if (!firstFired && this.cfg.rules.rare.enabled) {
-        const result = await this.checkRare(payload, milestone).catch((err) => {
-          console.error("[MilestoneFeed] Trigger check failed:", err);
-          return null;
-        });
-        if (result) {
-          trigger = result;
-          rareFired = true;
-        }
-      }
-
-      if (!firstFired && !rareFired && this.cfg.rules.diamondPlus.enabled) {
-        const result = this.checkDiamondPlus(payload, milestone);
-        if (result) trigger = result;
-      }
-
-      if (!trigger) continue;
-
-      const dedupeKey = `${payload.player.id}:${milestone.id}`;
-      if (this.dedupe.has(dedupeKey)) continue;
-      this.dedupe.set(dedupeKey, { expiresAt: Date.now() + DEDUPE_TTL_MS });
-
-      const card = await this.buildCard(payload, milestone, trigger).catch((err) => {
-        console.error("[MilestoneFeed] Card build failed:", err);
-        return null;
+      const trigger = await this.trigger(payload, milestone);
+      if (!this.dedupe.first(`${player.id}:${milestone.id}`)) continue;
+      await dispatch(this.client, {
+        ...audience,
+        presets: trigger.presets,
+        build: async () => milestoneMessage(await this.buildCard(payload, milestone, trigger)),
       });
-      if (card) cards.push(card);
     }
 
-    if (this.cfg.setCompletion.enabled) {
-      for (const set of sets) {
-        const dedupeKey = `${payload.player.id}:set:${set.id}`;
-        if (this.dedupe.has(dedupeKey)) continue;
-        this.dedupe.set(dedupeKey, { expiresAt: Date.now() + DEDUPE_TTL_MS });
-
-        const card = await this.buildSetCard(payload, set).catch((err) => {
-          console.error("[MilestoneFeed] Set card build failed:", err);
-          return null;
-        });
-        if (card) setCards.push(card);
-      }
+    for (const set of sets) {
+      if (!this.dedupe.first(`${player.id}:set:${set.id}`)) continue;
+      await dispatch(this.client, {
+        ...audience,
+        presets: QUIET_UP,
+        build: async () => setMessage(await this.buildSetCard(payload, set)),
+      });
     }
+  }
 
-    if (cards.length === 0 && setCards.length === 0) return;
-
-    try {
-      const channel = await this.getChannel();
-      if (!channel) {
-        console.error("[MilestoneFeed] Could not resolve channel", this.cfg.channelId);
-        return;
-      }
-      for (const card of cards) {
-        const result = await renderMilestoneCard(card);
-
-        const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setLabel("Profile")
-            .setStyle(ButtonStyle.Link)
-            .setURL(result.profileUrl)
-        );
-
-        await channel.send({
-          content: feedSearchLine(
-            [card.user.name],
-            [card.milestone.title, TIER_LABEL[card.milestone.tier]],
-            [card.category?.name]
-          ),
-          allowedMentions: { parse: [] },
-          files: [new AttachmentBuilder(result.image, { name: "milestone-feed.png" })],
-          components: [row],
-        });
-      }
-      for (const card of setCards) {
-        const result = await renderMilestoneSetCard(card);
-
-        const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setLabel("Profile")
-            .setStyle(ButtonStyle.Link)
-            .setURL(result.profileUrl)
-        );
-
-        await channel.send({
-          content: feedSearchLine([card.user.name], [card.set.title, "Set Complete"]),
-          allowedMentions: { parse: [] },
-          files: [new AttachmentBuilder(result.image, { name: "milestone-set-feed.png" })],
-          components: [row],
-        });
-      }
-    } catch (err) {
-      console.error("[MilestoneFeed] Failed to send:", err);
-    }
+  private async trigger(
+    payload: MilestoneCompletedPayload,
+    milestone: MilestonePayloadEntry
+  ): Promise<TriggerResult> {
+    const failed = (err: unknown) => {
+      console.error("[MilestoneFeed] Trigger check failed:", err);
+      return null;
+    };
+    return (
+      (await this.checkFirstCompletion(payload, milestone).catch(failed)) ??
+      (await this.checkRare(payload, milestone).catch(failed)) ??
+      this.tierTrigger(payload, milestone)
+    );
   }
 
   private async checkFirstCompletion(
     payload: MilestoneCompletedPayload,
     milestone: MilestonePayloadEntry
   ): Promise<TriggerResult | null> {
-    const { firstCompletion } = this.cfg.rules;
+    const { firstCompletion } = this.cfg;
 
     const holders = await getMilestoneHolders(milestone.id, {
       page: 0,
@@ -234,15 +163,10 @@ export class MilestoneFeed {
       return null;
     }
 
-    const vars = {
-      milestoneType: milestone.type,
-      tier: milestone.tier,
-      playerName: payload.player.name,
-    };
     return {
-      kind: "first",
-      title: renderTemplate(firstCompletion.messageTemplate, vars),
+      title: renderTemplate(firstCompletion.messageTemplate, templateVars(payload, milestone)),
       color: firstCompletion.color,
+      presets: QUIET_UP,
     };
   }
 
@@ -250,7 +174,7 @@ export class MilestoneFeed {
     payload: MilestoneCompletedPayload,
     milestone: MilestonePayloadEntry
   ): Promise<TriggerResult | null> {
-    const { rare } = this.cfg.rules;
+    const { rare } = this.cfg;
 
     const stats = await getCompletionStatsById(milestone.id);
     if (
@@ -262,35 +186,27 @@ export class MilestoneFeed {
     }
 
     const vars = {
-      milestoneType: milestone.type,
-      tier: milestone.tier,
-      playerName: payload.player.name,
+      ...templateVars(payload, milestone),
       percentage: stats.completionPercentage.toFixed(2),
     };
     return {
-      kind: "rare",
       title: renderTemplate(rare.messageTemplate, vars),
       subtitle: renderTemplate(rare.subtitleTemplate, vars),
       color: rare.color,
+      presets: NORMAL_UP,
     };
   }
 
-  private checkDiamondPlus(
+  private tierTrigger(
     payload: MilestoneCompletedPayload,
     milestone: MilestonePayloadEntry
-  ): TriggerResult | null {
-    const { diamondPlus } = this.cfg.rules;
-    if (!diamondPlus.tiers.includes(milestone.tier)) return null;
-
-    const vars = {
-      milestoneType: milestone.type,
-      tier: milestone.tier,
-      playerName: payload.player.name,
-    };
+  ): TriggerResult {
+    const { diamondPlus } = this.cfg;
+    const high = diamondPlus.tiers.includes(milestone.tier);
     return {
-      kind: "diamond_plus",
-      title: renderTemplate(diamondPlus.messageTemplate, vars),
-      color: diamondPlus.color,
+      title: renderTemplate(diamondPlus.messageTemplate, templateVars(payload, milestone)),
+      color: high ? diamondPlus.color : diamondPlus.otherTierColor,
+      presets: high ? NORMAL_UP : EVERYTHING,
     };
   }
 
@@ -299,29 +215,23 @@ export class MilestoneFeed {
     set: MilestoneSetPayloadEntry
   ): Promise<MilestoneSetCardData> {
     const { setCompletion } = this.cfg;
-    const levelResult = await Promise.allSettled([getUserLevel(payload.player.id)]);
-    const level =
-      levelResult[0].status === "fulfilled" ? levelResult[0].value.level : undefined;
-
-    const vars = {
-      playerName: payload.player.name,
-      setTitle: set.title,
-      bonusXp: set.bonusXp,
-    };
+    const level = await getUserLevel(payload.player.id).then(
+      (res) => res.level,
+      () => undefined
+    );
 
     return {
-      user: {
-        id: payload.player.id,
-        name: payload.player.name,
-        country: payload.player.country ?? null,
-        avatarUrl: payload.player.cdnAvatarUrl ?? payload.player.avatarUrl ?? null,
-      },
+      user: userRef(payload),
       set: {
         title: set.title,
         description: set.description,
         bonusXp: set.bonusXp,
       },
-      title: renderTemplate(setCompletion.messageTemplate, vars),
+      title: renderTemplate(setCompletion.messageTemplate, {
+        playerName: payload.player.name,
+        setTitle: set.title,
+        bonusXp: set.bonusXp,
+      }),
       accentColor: setCompletion.color,
       level,
     };
@@ -337,17 +247,8 @@ export class MilestoneFeed {
       getCategoryById(milestone.categoryId),
     ]);
 
-    const level = levelResult.status === "fulfilled" ? levelResult.value.level : undefined;
-    const category =
-      categoryResult.status === "fulfilled" ? categoryResult.value : undefined;
-
     return {
-      user: {
-        id: payload.player.id,
-        name: payload.player.name,
-        country: payload.player.country ?? null,
-        avatarUrl: payload.player.cdnAvatarUrl ?? payload.player.avatarUrl ?? null,
-      },
+      user: userRef(payload),
       milestone: {
         title: milestone.title,
         description: milestone.description,
@@ -359,40 +260,28 @@ export class MilestoneFeed {
       title: trigger.title,
       subtitle: trigger.subtitle,
       accentColor: trigger.color,
-      category,
-      level,
+      category: categoryResult.status === "fulfilled" ? categoryResult.value : undefined,
+      level: levelResult.status === "fulfilled" ? levelResult.value.level : undefined,
     };
   }
 
   private isBurst(): boolean {
     const now = Date.now();
-    const limit = this.cfg.maxPayloadsPerMinute ?? DEFAULT_MAX_PAYLOADS_PER_MINUTE;
 
     this.arrivals.push(now);
     while (this.arrivals.length > 0 && this.arrivals[0] < now - BURST_WINDOW_MS) {
       this.arrivals.shift();
     }
 
-    const bursting = this.arrivals.length > limit;
+    const bursting = this.arrivals.length > MAX_PAYLOADS_PER_MINUTE;
     if (bursting && !this.burstActive) {
       console.log(
-        `[MilestoneFeed] Recalc-shaped burst (>${limit} payloads/min), dropping payloads until it subsides`
+        `[MilestoneFeed] Recalc-shaped burst (>${MAX_PAYLOADS_PER_MINUTE} payloads/min), dropping payloads until it subsides`
       );
     } else if (!bursting && this.burstActive) {
       console.log("[MilestoneFeed] Burst subsided, resuming");
     }
     this.burstActive = bursting;
     return bursting;
-  }
-
-  private pruneDedupe(): void {
-    const now = Date.now();
-    for (const [key, entry] of this.dedupe) {
-      if (entry.expiresAt < now) this.dedupe.delete(key);
-    }
-  }
-
-  static tierRank(tier: MilestoneTier): number {
-    return TIER_RANK[tier];
   }
 }

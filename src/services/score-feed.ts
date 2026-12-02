@@ -4,19 +4,31 @@ import {
   ButtonBuilder,
   ButtonStyle,
   type Client,
-  type TextChannel,
 } from "discord.js";
 import { getCategoryById } from "../api/categories.js";
 import { getMapDifficultyComplexity, getMapLeaderboard, getUserHistoricScores, getUserScores } from "../api/scores.js";
 import { getCategoryLeaderboardAt, getUserCategoryStatistics, getUserStatsDiff } from "../api/statistics.js";
 import { getUserLevel } from "../api/users.js";
-import { config } from "../config.js";
-import { feedChannel } from "./feed.js";
+import type { Preset } from "../db.js";
+import {
+  EVERYTHING,
+  NORMAL_UP,
+  QUIET_ONLY,
+  QUIET_TOP_RANK,
+  QUIET_UP,
+  SCORE_RULES,
+} from "../presets.js";
+import { dispatch, type FeedMessage } from "./feed.js";
 import type { ScoreResponse, UserCategoryStatisticsResponse } from "../types/api.js";
-import type { ScoreFeedConfig, TopRankCategoryConfig } from "../types/config.js";
+import type { TopRankCategoryRules } from "../types/rules.js";
 import { CATEGORY_HEX, formatDifficulty } from "../utils/canvas-utils.js";
 import { renderFeedCard, type FeedCardData } from "../utils/feed-card-renderer.js";
 import { feedSearchLine, renderTemplate } from "../utils/templates.js";
+
+interface ScoreCard {
+  card: FeedCardData;
+  presets: readonly Preset[];
+}
 
 function commonVars(
   score: ScoreResponse,
@@ -60,157 +72,107 @@ async function waitForFreshStats(
   return last ?? getUserCategoryStatistics(userId, categoryCode);
 }
 
+async function attempt<T>(check: Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await check;
+  } catch (err) {
+    console.error("[ScoreFeed] Trigger check failed:", err);
+    return fallback;
+  }
+}
+
+async function scoreMessage(card: FeedCardData): Promise<FeedMessage> {
+  const result = await renderFeedCard(card);
+
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setLabel("Profile").setStyle(ButtonStyle.Link).setURL(result.profileUrl),
+    new ButtonBuilder().setLabel("Map").setStyle(ButtonStyle.Link).setURL(result.mapUrl)
+  );
+  if (result.replayUrl) {
+    row.addComponents(
+      new ButtonBuilder().setLabel("Replay").setStyle(ButtonStyle.Link).setURL(result.replayUrl)
+    );
+  }
+
+  const s = card.score;
+  return {
+    content: feedSearchLine(
+      [s.userName],
+      [`${(s.accuracy * 100).toFixed(2)}%`, `${s.ap.toFixed(2)} AP`],
+      [s.songName, s.songAuthor, formatDifficulty(s.difficulty)],
+      [`115S: ${s.streak115}`]
+    ),
+    files: [new AttachmentBuilder(result.image, { name: "score-feed.png" })],
+    components: [row],
+  };
+}
+
 export class ScoreFeed {
-  private readonly cfg: ScoreFeedConfig;
-  private readonly getChannel: () => Promise<TextChannel | null>;
+  private readonly cfg = SCORE_RULES;
   private readonly topRankAnnounced = new Set<string>();
 
-  constructor(client: Client) {
-    this.cfg = config.scoreFeed!;
-    this.getChannel = feedChannel(client, this.cfg.channelId);
-  }
+  constructor(private readonly client: Client) {}
 
   async handleScore(score: ScoreResponse): Promise<void> {
     if (score.rank === 0) return;
 
-    const cards: FeedCardData[] = [];
+    let extras: Promise<Pick<FeedCardData, "level" | "complexity">> | undefined;
+    const enrich = () =>
+      (extras ??= Promise.allSettled([
+        getUserLevel(score.userId),
+        getMapDifficultyComplexity(score.mapId, score.mapDifficultyId),
+      ]).then(([level, complexity]) => ({
+        level: level.status === "fulfilled" ? level.value.level : undefined,
+        complexity: complexity.status === "fulfilled" ? complexity.value : undefined,
+      })));
 
-    let milestoneFired = false;
-    if (this.cfg.firstMilestone.enabled) {
-      const result = await this.checkFirstMilestone(score).catch((err) => {
-        console.error("[ScoreFeed] Trigger check failed:", err);
-        return null;
+    for (const { card, presets } of await this.cards(score)) {
+      await dispatch(this.client, {
+        feed: "score",
+        presets,
+        playerId: score.userId,
+        build: async () => scoreMessage(Object.assign(card, await enrich())),
       });
-      if (result) {
-        cards.push(result);
-        milestoneFired = true;
-      }
     }
+  }
 
-    let allScoresFired = false;
-    if (!milestoneFired && this.cfg.allScoresAbove.enabled) {
-      const result = await this.checkAllScoresAbove(score).catch((err) => {
-        console.error("[ScoreFeed] Trigger check failed:", err);
-        return null;
-      });
-      if (result) {
-        cards.push(result);
-        allScoresFired = true;
-      }
-    }
+  private async cards(score: ScoreResponse): Promise<ScoreCard[]> {
+    const cards: ScoreCard[] = [];
 
-    let rankOneFired = false;
-    if (!milestoneFired && !allScoresFired && this.cfg.rankOne.enabled) {
-      const result = await this.checkRankOne(score).catch((err) => {
-        console.error("[ScoreFeed] Trigger check failed:", err);
-        return null;
-      });
-      if (result) {
-        cards.push(result);
-        rankOneFired = true;
-      }
-    }
+    const loud =
+      (await attempt(this.checkFirstMilestone(score), null)) ??
+      (await attempt(this.checkAllScoresAbove(score), null));
+    if (loud) cards.push({ card: loud, presets: NORMAL_UP });
 
-    const single: Promise<FeedCardData | null>[] = [];
-    const multi: Promise<FeedCardData[]>[] = [];
+    const rankOne = await attempt(this.checkRankOne(score), null);
+    if (rankOne) cards.push({ card: rankOne, presets: loud ? QUIET_ONLY : QUIET_UP });
 
-    if (this.cfg.underdog.enabled) {
-      single.push(this.checkUnderdog(score));
-    }
-    if (this.cfg.topRank.enabled) {
-      multi.push(this.checkTopRank(score));
-    }
-
-    const [singleResults, multiResults] = await Promise.all([
-      Promise.allSettled(single),
-      Promise.allSettled(multi),
+    const [underdog, topRank] = await Promise.all([
+      attempt(this.checkUnderdog(score), null),
+      attempt(this.checkTopRank(score), []),
     ]);
+    if (underdog) cards.push({ card: underdog, presets: NORMAL_UP });
+    cards.push(...topRank);
 
-    for (const result of singleResults) {
-      if (result.status === "fulfilled" && result.value) {
-        cards.push(result.value);
-      } else if (result.status === "rejected") {
-        console.error("[ScoreFeed] Trigger check failed:", result.reason);
-      }
-    }
-    let topRankFired = false;
-    for (const result of multiResults) {
-      if (result.status === "fulfilled" && result.value.length > 0) {
-        cards.push(...result.value);
-        topRankFired = true;
-      } else if (result.status === "rejected") {
-        console.error("[ScoreFeed] Trigger check failed:", result.reason);
-      }
+    if (!loud && !rankOne && topRank.length === 0) {
+      const streak = await attempt(this.checkStreak(score), null);
+      if (streak) cards.push({ card: streak, presets: NORMAL_UP });
     }
 
-    if (!milestoneFired && !allScoresFired && !rankOneFired && !topRankFired && this.cfg.streak.enabled) {
-      try {
-        const streakResult = await this.checkStreak(score);
-        if (streakResult) cards.push(streakResult);
-      } catch (err) {
-        console.error("[ScoreFeed] Trigger check failed:", err);
-      }
+    if (!cards.some((c) => c.presets.includes("everything"))) {
+      const category = await attempt(getCategoryById(score.categoryId), undefined);
+      cards.push({
+        card: {
+          score,
+          title: renderTemplate(this.cfg.everyScore.messageTemplate, commonVars(score, category?.name)),
+          accentColor: this.cfg.everyScore.embedColor,
+          category,
+        },
+        presets: EVERYTHING,
+      });
     }
 
-    if (cards.length === 0) return;
-
-    const [levelResult, complexityResult] = await Promise.allSettled([
-      getUserLevel(score.userId),
-      getMapDifficultyComplexity(score.mapId, score.mapDifficultyId),
-    ]);
-
-    const level = levelResult.status === "fulfilled" ? levelResult.value.level : undefined;
-    const complexity = complexityResult.status === "fulfilled" ? complexityResult.value : undefined;
-
-    for (const card of cards) {
-      card.level = level;
-      card.complexity = complexity;
-    }
-
-    try {
-      const channel = await this.getChannel();
-      if (!channel) {
-        console.error("[ScoreFeed] Could not resolve channel", this.cfg.channelId);
-        return;
-      }
-      for (const card of cards) {
-        const result = await renderFeedCard(card);
-
-        const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-          new ButtonBuilder()
-            .setLabel("Profile")
-            .setStyle(ButtonStyle.Link)
-            .setURL(result.profileUrl),
-          new ButtonBuilder()
-            .setLabel("Map")
-            .setStyle(ButtonStyle.Link)
-            .setURL(result.mapUrl),
-        );
-        if (result.replayUrl) {
-          row.addComponents(
-            new ButtonBuilder()
-              .setLabel("Replay")
-              .setStyle(ButtonStyle.Link)
-              .setURL(result.replayUrl),
-          );
-        }
-
-        const s = card.score;
-        await channel.send({
-          content: feedSearchLine(
-            [s.userName],
-            [`${(s.accuracy * 100).toFixed(2)}%`, `${s.ap.toFixed(2)} AP`],
-            [s.songName, s.songAuthor, formatDifficulty(s.difficulty)],
-            [`115S: ${s.streak115}`]
-          ),
-          allowedMentions: { parse: [] },
-          files: [new AttachmentBuilder(result.image, { name: "score-feed.png" })],
-          components: [row],
-        });
-      }
-    } catch (err) {
-      console.error("[ScoreFeed] Failed to send:", err);
-    }
+    return cards;
   }
 
   private async checkFirstMilestone(
@@ -218,7 +180,7 @@ export class ScoreFeed {
   ): Promise<FeedCardData | null> {
     const { firstMilestone } = this.cfg;
     const enabledThresholds = firstMilestone.thresholds
-      .filter((t) => t.enabled && score.ap >= t.ap)
+      .filter((t) => score.ap >= t.ap)
       .sort((a, b) => b.ap - a.ap);
 
     if (enabledThresholds.length === 0) return null;
@@ -367,7 +329,7 @@ export class ScoreFeed {
     };
   }
 
-  private async checkTopRank(score: ScoreResponse): Promise<FeedCardData[]> {
+  private async checkTopRank(score: ScoreResponse): Promise<ScoreCard[]> {
     const { topRank } = this.cfg;
     const scoreCategory = await getCategoryById(score.categoryId);
 
@@ -379,14 +341,14 @@ export class ScoreFeed {
       categoriesToCheck.map((cat) => this.checkTopRankForCategory(score, cat, scoreCategory))
     );
 
-    return results.filter((e): e is FeedCardData => e !== null);
+    return results.filter((e): e is ScoreCard => e !== null);
   }
 
   private async checkTopRankForCategory(
     score: ScoreResponse,
-    catConfig: TopRankCategoryConfig,
+    catConfig: TopRankCategoryRules,
     mapCategory: { code: string; name: string } | undefined
-  ): Promise<FeedCardData | null> {
+  ): Promise<ScoreCard | null> {
     const { topRank } = this.cfg;
 
     const stats = await waitForFreshStats(score.userId, catConfig.categoryCode, score.createdAt);
@@ -442,16 +404,19 @@ export class ScoreFeed {
       };
 
       return {
-        score,
-        title: renderTemplate(topRank.detailMessageTemplate, vars),
-        accentColor: accent,
-        category: mapCategory,
-        subtitle: renderTemplate(topRank.detailSubtitleTemplate, subtitleVars),
+        card: {
+          score,
+          title: renderTemplate(topRank.detailMessageTemplate, vars),
+          accentColor: accent,
+          category: mapCategory,
+          subtitle: renderTemplate(topRank.detailSubtitleTemplate, subtitleVars),
+        },
+        presets: QUIET_UP,
       };
     }
 
     const crossed = topRank.thresholds
-      .filter((t) => t.enabled && currentRank <= t.rank && previousRank > t.rank)
+      .filter((t) => currentRank <= t.rank && previousRank > t.rank)
       .sort((a, b) => a.rank - b.rank);
 
     if (crossed.length === 0) return null;
@@ -478,11 +443,14 @@ export class ScoreFeed {
     };
 
     return {
-      score,
-      title: renderTemplate(best.messageTemplate, vars),
-      accentColor: accent,
-      category: mapCategory,
-      subtitle: showPassed ? renderTemplate(topRank.thresholdSubtitleTemplate, subtitleVars) : undefined,
+      card: {
+        score,
+        title: renderTemplate(best.messageTemplate, vars),
+        accentColor: accent,
+        category: mapCategory,
+        subtitle: showPassed ? renderTemplate(topRank.thresholdSubtitleTemplate, subtitleVars) : undefined,
+      },
+      presets: best.rank <= QUIET_TOP_RANK ? QUIET_UP : NORMAL_UP,
     };
   }
 

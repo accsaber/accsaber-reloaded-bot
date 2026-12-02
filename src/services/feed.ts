@@ -1,28 +1,123 @@
-import type { Client, TextChannel } from "discord.js";
+import {
+  DiscordAPIError,
+  RESTJSONErrorCodes,
+  type Client,
+  type MessageCreateOptions,
+} from "discord.js";
 import WebSocket from "ws";
-import { config } from "../config.js";
+import { feedTargets, removeFeed, type FeedKey, type FeedTarget, type Preset } from "../db.js";
+import type { PlayerRef } from "../types/api.js";
+import { API_BASE_URL } from "../env.js";
+import { MAX_EVENT_AGE_SECONDS } from "../presets.js";
+import { discordIdOf, isMember, playerClanId } from "./audience.js";
 
 const FAST_RETRY_LIMIT = 3;
 const FAST_RETRY_INTERVAL = 5_000;
 const SLOW_RETRY_INTERVAL = 60_000;
 const PING_INTERVAL = 30_000;
 const PONG_TIMEOUT = 10_000;
+const DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 
-export function feedChannel(
-  client: Client,
-  channelId: string
-): () => Promise<TextChannel | null> {
-  let channel: TextChannel | null = null;
-  return async () => {
-    if (channel) return channel;
-    const ch = await client.channels.fetch(channelId);
-    if (ch?.isTextBased()) channel = ch as TextChannel;
-    return channel;
+export type FeedMessage = Pick<MessageCreateOptions, "content" | "files" | "components">;
+
+interface FeedEvent {
+  feed: FeedKey;
+  presets: readonly Preset[];
+  playerId?: string;
+  clanIds?: (string | null | undefined)[];
+  everyClan?: boolean;
+  build: () => Promise<FeedMessage>;
+}
+
+export function clanIdsOf(player: PlayerRef): (string | null)[] | undefined {
+  return player.clan === undefined ? undefined : [player.clan?.id ?? null];
+}
+
+export function isStale(isoDate: string): boolean {
+  const at = Date.parse(isoDate);
+  return Number.isFinite(at) && (Date.now() - at) / 1000 > MAX_EVENT_AGE_SECONDS;
+}
+
+export class Dedupe {
+  private readonly seen = new Map<string, number>();
+
+  first(key: string): boolean {
+    const now = Date.now();
+    for (const [seenKey, expiresAt] of this.seen) {
+      if (expiresAt < now) this.seen.delete(seenKey);
+    }
+    if (this.seen.has(key)) return false;
+    this.seen.set(key, now + DEDUPE_TTL_MS);
+    return true;
+  }
+}
+
+interface Audience {
+  everyClan: boolean;
+  clanIds: () => Promise<(string | null | undefined)[]>;
+  discordId: () => Promise<string | null>;
+}
+
+function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let loaded: Promise<T> | undefined;
+  return () => (loaded ??= load());
+}
+
+function audienceOf(event: FeedEvent): Audience {
+  const { playerId } = event;
+  return {
+    everyClan: event.everyClan === true,
+    clanIds: once(async () => event.clanIds ?? (playerId ? [await playerClanId(playerId)] : [])),
+    discordId: once(async () => (playerId ? discordIdOf(playerId) : null)),
   };
 }
 
+async function inScope(client: Client, target: FeedTarget, audience: Audience): Promise<boolean> {
+  if (target.scope === "everyone") return true;
+  if (target.scope === "clan") {
+    return audience.everyClan || (await audience.clanIds()).includes(target.clanId);
+  }
+  const discordId = await audience.discordId();
+  return discordId !== null && isMember(client, target.guildId, discordId);
+}
+
+async function send(client: Client, target: FeedTarget, message: FeedMessage): Promise<void> {
+  try {
+    const channel = await client.channels.fetch(target.channelId);
+    if (!channel?.isSendable()) return;
+    await channel.send({ ...message, allowedMentions: { parse: [] } });
+  } catch (err) {
+    if (err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownChannel) {
+      removeFeed(target.guildId, target.feed);
+      console.log(`[Feed] Channel ${target.channelId} is gone, turned off ${target.feed} for ${target.guildId}`);
+      return;
+    }
+    console.error(`[Feed] Could not send ${target.feed} to ${target.channelId}:`, err);
+  }
+}
+
+export async function dispatch(client: Client, event: FeedEvent): Promise<void> {
+  const candidates = feedTargets(event.feed).filter((target) => event.presets.includes(target.preset));
+  if (candidates.length === 0) return;
+
+  const audience = audienceOf(event);
+  const matches = await Promise.all(
+    candidates.map((target) =>
+      inScope(client, target, audience).catch((err) => {
+        console.error(`[Feed] Scope check failed for ${target.guildId}:`, err);
+        return false;
+      })
+    )
+  );
+  const targets = candidates.filter((_, i) => matches[i]);
+  if (targets.length === 0) return;
+
+  const message = await event.build();
+  await Promise.all(targets.map((target) => send(client, target, message)));
+}
+
 function deriveWsUrl(path: string): string {
-  const base = config.api.baseUrl.replace(/\/v1\/?$/, "");
+  const base = API_BASE_URL.replace(/\/v1\/?$/, "");
   const wsBase = base.replace(/^https:/, "wss:").replace(/^http:/, "ws:");
   return `${wsBase}${path}`;
 }
@@ -42,11 +137,10 @@ export class FeedWebSocket<T> {
   constructor(
     name: string,
     path: string,
-    wsUrl: string | null | undefined,
     parse: (raw: unknown) => T | null = (raw) => raw as T
   ) {
     this.name = name;
-    this.url = wsUrl || deriveWsUrl(path);
+    this.url = deriveWsUrl(path);
     this.parse = parse;
   }
 

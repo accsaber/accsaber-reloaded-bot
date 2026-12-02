@@ -1,4 +1,5 @@
 import {
+  InteractionContextType,
   MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
@@ -6,7 +7,7 @@ import {
 import type { Command } from "../client.js";
 import { ApiError } from "../api/client.js";
 import { assignSupporter } from "../api/supporters.js";
-import { config } from "../config.js";
+import { requireMainAdmin } from "../utils/main-admin.js";
 import {
   WEBSITE_URL,
   errorEmbed,
@@ -15,11 +16,12 @@ import {
 } from "../utils/embeds.js";
 
 const assign: Command = {
+  mainOnly: true,
   data: new SlashCommandBuilder()
     .setName("assign")
     .setDescription("Manually link a Ko-fi tip/transaction to an AccSaber player.")
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-    .setDMPermission(false)
+    .setContexts(InteractionContextType.Guild)
     .addStringOption((option) =>
       option
         .setName("kofi_transaction_id")
@@ -36,30 +38,7 @@ const assign: Command = {
   async execute(interaction) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-    const adminRoleIds = config.supporters?.adminRoleIds ?? [];
-    if (adminRoleIds.length > 0) {
-      const member = interaction.member;
-      const memberRoles =
-        member && "roles" in member
-          ? typeof member.roles === "object" && "cache" in member.roles
-            ? Array.from(member.roles.cache.keys())
-            : Array.isArray(member.roles)
-              ? member.roles
-              : []
-          : [];
-      const hasRole = adminRoleIds.some((r) => memberRoles.includes(r));
-      if (!hasRole) {
-        await interaction.editReply({
-          embeds: [
-            errorEmbed(
-              "Not Allowed",
-              "You do not have permission to use this command."
-            ),
-          ],
-        });
-        return;
-      }
-    }
+    if (!(await requireMainAdmin(interaction))) return;
 
     const txnId = interaction.options.getString("kofi_transaction_id", true);
     const user = interaction.options.getUser("user", true);

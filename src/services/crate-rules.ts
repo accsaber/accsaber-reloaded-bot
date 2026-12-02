@@ -1,5 +1,5 @@
 import type { CrateFeedFrame } from "../types/api.js";
-import type { CrateFeedConfig } from "../types/config.js";
+import type { CrateFeedRules } from "../types/rules.js";
 import {
   itemTypeLabel,
   rarityLabel,
@@ -7,14 +7,12 @@ import {
 } from "../utils/crate-card-renderer.js";
 import { renderTemplate } from "../utils/templates.js";
 
-export const DEFAULT_IGNORED_MODIFIERS = ["normal", "founders"];
-
 export function triggeringModifiers(
   frame: CrateFeedFrame,
-  cfg: Pick<CrateFeedConfig, "ignoredModifiers">
+  cfg: Pick<CrateFeedRules, "ignoredModifiers">
 ): string[] {
   const ignored = new Set(
-    (cfg.ignoredModifiers ?? DEFAULT_IGNORED_MODIFIERS).map((k) => k.toLowerCase())
+    cfg.ignoredModifiers.map((k) => k.toLowerCase())
   );
   return frame.open.reward.modifiers
     .map((m) => m.key)
@@ -23,17 +21,16 @@ export function triggeringModifiers(
 
 export function isNoteworthyOpen(
   frame: CrateFeedFrame,
-  cfg: CrateFeedConfig
+  cfg: CrateFeedRules
 ): boolean {
   const rarity = frame.open.reward.item.rarity.toLowerCase();
   const allowed = new Set(cfg.rarities.map((r) => r.toLowerCase()));
   if (allowed.has(rarity)) return true;
 
-  if (cfg.postOnModifier === false) return false;
   return triggeringModifiers(frame, cfg).length > 0;
 }
 
-export function crateTemplateVars(
+function crateTemplateVars(
   frame: CrateFeedFrame
 ): Record<string, string | number> {
   const { player, open } = frame;
@@ -58,7 +55,7 @@ export function crateTemplateVars(
 
 export function buildCrateCardData(
   frame: CrateFeedFrame,
-  cfg: Pick<CrateFeedConfig, "messageTemplate" | "unusualSubtitleTemplate">,
+  cfg: Pick<CrateFeedRules, "messageTemplate" | "unusualSubtitleTemplate">,
   level?: number
 ): CrateCardData {
   const { player, open } = frame;
@@ -67,7 +64,7 @@ export function buildCrateCardData(
 
   const title = renderTemplate(cfg.messageTemplate, vars);
   const subtitle =
-    reward.unusualEffect && cfg.unusualSubtitleTemplate
+    reward.unusualEffect
       ? renderTemplate(cfg.unusualSubtitleTemplate, vars)
       : undefined;
 

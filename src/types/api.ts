@@ -137,6 +137,7 @@ export interface UserResponse {
   ssInactive: boolean;
   hmd: string;
   createdAt: string;
+  clan?: PublicClanResponse | null;
 }
 
 export interface UserAllStatisticsResponse {

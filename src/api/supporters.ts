@@ -36,10 +36,10 @@ export function claimSupporterByRole(
   body: ClaimByRoleRequest
 ): Promise<ClaimByRoleResponse> {
   return apiPost<ClaimByRoleResponse>("/supporters/claim-by-role", body, {
-    serviceAuth: true,
+    asApplication: true,
   });
 }
 
 export function assignSupporter(body: AssignRequest): Promise<void> {
-  return apiPost<void>("/supporters/assign", body, { serviceAuth: true });
+  return apiPost<void>("/supporters/assign", body, { asApplication: true });
 }

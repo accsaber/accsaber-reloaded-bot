@@ -4,9 +4,8 @@ import {
   ButtonBuilder,
   ButtonStyle,
   type Client,
-  type TextChannel,
 } from "discord.js";
-import { config } from "../config.js";
+import { CLAN_PRESETS } from "../presets.js";
 import type {
   ClanArena,
   ClanFeedFrame,
@@ -22,23 +21,12 @@ import { CATEGORY_HEX, formatDifficulty } from "../utils/canvas-utils.js";
 import { renderClanCard, type ClanCardData } from "../utils/clan-card-renderer.js";
 import { WEBSITE_URL } from "../utils/embeds.js";
 import { feedSearchLine } from "../utils/templates.js";
-import { feedChannel } from "./feed.js";
+import { dispatch, type FeedMessage } from "./feed.js";
 
 export interface ClanPost {
   card: ClanCardData;
   link: { label: string; url: string };
 }
-
-const CLAN_FEED_TYPES = new Set<string>([
-  "war_declared",
-  "war_ended",
-  "war_break",
-  "clan_founded",
-  "alliance_formed",
-  "alliance_ended",
-  "rival_declared",
-  "season_closed",
-]);
 
 const ARENA_LABEL: Record<ClanArena, string> = {
   mixed: "Mixed",
@@ -57,7 +45,7 @@ const GOLD = "#ffd700";
 
 export function parseClanFrame(raw: unknown): ClanFeedFrame | null {
   const frame = raw as ClanFeedFrame | null;
-  return frame && CLAN_FEED_TYPES.has(frame.type) && frame.data ? frame : null;
+  return frame && frame.type in CLAN_PRESETS && frame.data ? frame : null;
 }
 
 function whole(n: number): string {
@@ -271,37 +259,44 @@ export function buildClanPost(frame: ClanFeedFrame): ClanPost {
   }
 }
 
-export class ClanFeed {
-  private readonly getChannel: () => Promise<TextChannel | null>;
-
-  constructor(client: Client) {
-    this.getChannel = feedChannel(client, config.clanFeed!.channelId);
+function involvedClanIds(frame: ClanFeedFrame): (string | undefined)[] {
+  switch (frame.type) {
+    case "war_declared":
+    case "war_ended":
+      return [...frame.data.attack.sides, ...frame.data.defend.sides].map((side) => side.clan.id);
+    case "war_break":
+      return [frame.data.attacker.clan?.id, frame.data.victim.clan?.id];
+    case "season_closed":
+      return [];
+    default:
+      return frame.data.map((clan) => clan.id);
   }
+}
+
+async function clanMessage(frame: ClanFeedFrame): Promise<FeedMessage> {
+  const { card, link } = buildClanPost(frame);
+  const image = await renderClanCard(card);
+  return {
+    content: feedSearchLine([card.header.name], [card.headerTitle], [card.label, card.title]),
+    files: [new AttachmentBuilder(image, { name: "clan-feed.png" })],
+    components: [
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setLabel(link.label).setStyle(ButtonStyle.Link).setURL(link.url)
+      ),
+    ],
+  };
+}
+
+export class ClanFeed {
+  constructor(private readonly client: Client) {}
 
   async handleFrame(frame: ClanFeedFrame): Promise<void> {
-    if (config.clanFeed!.skipTypes?.includes(frame.type)) return;
-    const { card, link } = buildClanPost(frame);
-
-    try {
-      const channel = await this.getChannel();
-      if (!channel) {
-        console.error("[ClanFeed] Could not resolve channel", config.clanFeed!.channelId);
-        return;
-      }
-
-      const image = await renderClanCard(card);
-      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setLabel(link.label).setStyle(ButtonStyle.Link).setURL(link.url)
-      );
-
-      await channel.send({
-        content: feedSearchLine([card.header.name], [card.headerTitle], [card.label, card.title]),
-        allowedMentions: { parse: [] },
-        files: [new AttachmentBuilder(image, { name: "clan-feed.png" })],
-        components: [row],
-      });
-    } catch (err) {
-      console.error("[ClanFeed] Failed to send:", err);
-    }
+    await dispatch(this.client, {
+      feed: "clan",
+      presets: CLAN_PRESETS[frame.type],
+      clanIds: involvedClanIds(frame),
+      everyClan: frame.type === "season_closed",
+      build: () => clanMessage(frame),
+    });
   }
 }

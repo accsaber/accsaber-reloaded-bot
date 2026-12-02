@@ -1,46 +1,47 @@
 import {
+  ApplicationFlags,
+  ApplicationFlagsBitField,
   Client,
   Collection,
   GatewayIntentBits,
   Partials,
+  REST,
+  Routes,
   type ChatInputCommandInteraction,
   type SlashCommandBuilder,
   type SlashCommandOptionsOnlyBuilder,
   type SlashCommandSubcommandsOnlyBuilder,
 } from "discord.js";
-import type { FeedWebSocket } from "./services/feed.js";
-import type {
-  CampaignFeedFrame,
-  ClanFeedFrame,
-  CrateFeedFrame,
-  MilestoneCompletedPayload,
-  MissionCompletedPayload,
-  ScoreResponse,
-} from "./types/api.js";
+import type { ChatRelay } from "./services/chat-relay.js";
+import type { HubBridge } from "./services/hub-bridge.js";
 
 export interface Command {
   data:
     | SlashCommandBuilder
     | SlashCommandOptionsOnlyBuilder
     | SlashCommandSubcommandsOnlyBuilder;
+  mainOnly?: boolean;
   execute: (interaction: ChatInputCommandInteraction) => Promise<void>;
+}
+
+interface GrantedIntents {
+  seesMembers: boolean;
+  readsMessages: boolean;
 }
 
 export class ArBot extends Client {
   commands = new Collection<string, Command>();
-  scoreWs?: FeedWebSocket<ScoreResponse>;
-  milestoneWs?: FeedWebSocket<MilestoneCompletedPayload>;
-  missionWs?: FeedWebSocket<MissionCompletedPayload>;
-  crateWs?: FeedWebSocket<CrateFeedFrame>;
-  campaignWs?: FeedWebSocket<CampaignFeedFrame>;
-  clanWs?: FeedWebSocket<ClanFeedFrame>;
+  hubBridge?: HubBridge;
+  chatRelay?: ChatRelay;
 
-  constructor() {
+  constructor(readonly granted: GrantedIntents) {
     super({
       intents: [
         GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMembers,
         GatewayIntentBits.GuildMessageReactions,
+        GatewayIntentBits.GuildMessages,
+        ...(granted.seesMembers ? [GatewayIntentBits.GuildMembers] : []),
+        ...(granted.readsMessages ? [GatewayIntentBits.MessageContent] : []),
       ],
       partials: [
         Partials.GuildMember,
@@ -50,4 +51,26 @@ export class ArBot extends Client {
       ],
     });
   }
+}
+
+export async function createClient(token: string): Promise<ArBot> {
+  const application = (await new REST().setToken(token).get(Routes.currentApplication())) as {
+    flags?: number;
+  };
+  const flags = new ApplicationFlagsBitField(application.flags ?? 0);
+  const granted = {
+    seesMembers: flags.any([
+      ApplicationFlags.GatewayGuildMembers,
+      ApplicationFlags.GatewayGuildMembersLimited,
+    ]),
+    readsMessages: flags.any([
+      ApplicationFlags.GatewayMessageContent,
+      ApplicationFlags.GatewayMessageContentLimited,
+    ]),
+  };
+  if (!granted.seesMembers) console.log("[Intents] Server Members is not granted, supporter roles are off");
+  if (!granted.readsMessages) {
+    console.log("[Intents] Message Content is not granted, Discord messages are not relayed to AccSaber");
+  }
+  return new ArBot(granted);
 }

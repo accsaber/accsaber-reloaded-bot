@@ -4,7 +4,7 @@ import type {
   CampaignFeedFrame,
   CampaignProgressResponse,
 } from "../types/api.js";
-import type { CampaignFeedConfig } from "../types/config.js";
+import type { CampaignFeedRules } from "../types/rules.js";
 import { CATEGORY_HEX } from "../utils/canvas-utils.js";
 import {
   formatElapsed,
@@ -19,8 +19,6 @@ import { renderTemplate } from "../utils/templates.js";
 
 export const NODE_COMPLETED = "node_completed";
 export const CAMPAIGN_COMPLETED = "campaign_completed";
-
-export const DEFAULT_IGNORED_LABELS = ["start"];
 
 const SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -104,20 +102,19 @@ export class CampaignMilestoneTracker {
 export function milestoneRuleFor(
   frame: CampaignFeedFrame,
   label: string,
-  cfg: CampaignFeedConfig
+  cfg: CampaignFeedRules
 ): CampaignMilestoneRule | null {
-  const { sealMilestone, milestone } = cfg.rules;
+  const { sealMilestone } = cfg;
   const normalized = normalizeMilestoneLabel(label);
 
   if (
-    sealMilestone.enabled &&
     frame.campaign.slug === sealMilestone.campaignSlug &&
     sealMilestone.labels.some((l) => normalizeMilestoneLabel(l) === normalized)
   ) {
     return "seal";
   }
 
-  if (milestone.enabled && frame.campaign.status === "CURATED") {
+  if (frame.campaign.status === "CURATED") {
     return "milestone";
   }
 
@@ -126,16 +123,12 @@ export function milestoneRuleFor(
 
 export function isEligibleForMilestones(
   frame: CampaignFeedFrame,
-  cfg: CampaignFeedConfig
+  cfg: CampaignFeedRules
 ): boolean {
-  const { sealMilestone, milestone } = cfg.rules;
-  if (
-    sealMilestone.enabled &&
-    frame.campaign.slug === sealMilestone.campaignSlug
-  ) {
-    return true;
-  }
-  return milestone.enabled && frame.campaign.status === "CURATED";
+  return (
+    frame.campaign.slug === cfg.sealMilestone.campaignSlug ||
+    frame.campaign.status === "CURATED"
+  );
 }
 
 export function needsProgressLookup(frame: CampaignFeedFrame): boolean {
@@ -143,17 +136,12 @@ export function needsProgressLookup(frame: CampaignFeedFrame): boolean {
   return frame.campaign.progressionAgnostic || frame.campaign.legacy;
 }
 
-export function isAnnounceableCompletion(
-  frame: CampaignFeedFrame,
-  cfg: CampaignFeedConfig
-): boolean {
-  if (!cfg.rules.completion.enabled) return false;
+export function isAnnounceableCompletion(frame: CampaignFeedFrame): boolean {
   return frame.campaign.status === "CURATED" || frame.campaign.official;
 }
 
-export function ignoredLabelSet(cfg: CampaignFeedConfig): Set<string> {
-  const labels = cfg.rules.milestone.ignoredLabels ?? DEFAULT_IGNORED_LABELS;
-  return new Set(labels.map(normalizeMilestoneLabel));
+export function ignoredLabelSet(cfg: CampaignFeedRules): Set<string> {
+  return new Set(cfg.milestone.ignoredLabels.map(normalizeMilestoneLabel));
 }
 
 export interface CampaignCardExtras {
@@ -166,10 +154,10 @@ export function buildMilestoneCardData(
   frame: CampaignFeedFrame,
   candidate: MilestoneCandidate,
   rule: CampaignMilestoneRule,
-  cfg: CampaignFeedConfig,
+  cfg: CampaignFeedRules,
   extras: CampaignCardExtras
 ): CampaignCardData {
-  const ruleCfg = rule === "seal" ? cfg.rules.sealMilestone : cfg.rules.milestone;
+  const ruleCfg = rule === "seal" ? cfg.sealMilestone : cfg.milestone;
   const node = candidate.entry.node;
   const accent = accentColor(extras.category, node.checkpointColor, ruleCfg.color);
   const vars = templateVars(frame, extras, {
@@ -213,10 +201,10 @@ export function buildMilestoneCardData(
 
 export function buildCompletionCardData(
   frame: CampaignFeedFrame,
-  cfg: CampaignFeedConfig,
+  cfg: CampaignFeedRules,
   extras: CampaignCardExtras
 ): CampaignCardData {
-  const ruleCfg = cfg.rules.completion;
+  const ruleCfg = cfg.completion;
   const accent = accentColor(
     extras.category,
     frame.campaign.backgroundColor,

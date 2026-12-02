@@ -97,3 +97,5 @@ desktop.ini
 vite.config.js
 eslint.config.js
 test-output/
+# The bot database
+data/

@@ -6,26 +6,18 @@ import type {
 import { TTLCache } from "./cache.js";
 import { apiGet } from "./client.js";
 
-let completionStatsCache: TTLCache<MilestoneCompletionResponse[]> | null = null;
+const completionStatsCache = new TTLCache<MilestoneCompletionResponse[]>(300_000);
 let completionStatsIndex: Map<string, MilestoneCompletionResponse> | null = null;
 let inflight: Promise<MilestoneCompletionResponse[]> | null = null;
 
-export function configureCompletionStatsCache(ttlMs: number): void {
-  completionStatsCache = new TTLCache<MilestoneCompletionResponse[]>(ttlMs);
-  completionStatsIndex = null;
-}
-
-export async function getCompletionStats(): Promise<MilestoneCompletionResponse[]> {
-  if (!completionStatsCache) {
-    completionStatsCache = new TTLCache<MilestoneCompletionResponse[]>(300_000);
-  }
+async function getCompletionStats(): Promise<MilestoneCompletionResponse[]> {
   const cached = completionStatsCache.get();
   if (cached) return cached;
   if (inflight) return inflight;
 
   inflight = apiGet<MilestoneCompletionResponse[]>("/milestones/completion-stats")
     .then((stats) => {
-      completionStatsCache!.set(stats);
+      completionStatsCache.set(stats);
       completionStatsIndex = new Map(stats.map((s) => [s.milestoneId, s]));
       return stats;
     })

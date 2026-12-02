@@ -10,7 +10,7 @@ const DM_BLOCKED_CODES = new Set([50007, 50278]);
 const isDmBlocked = (err: unknown): boolean =>
   err instanceof DiscordAPIError && DM_BLOCKED_CODES.has(Number(err.code));
 import { claimSupporterByRole } from "../api/supporters.js";
-import { config } from "../config.js";
+import { mainSetting } from "../db.js";
 import { WEBSITE_URL } from "../utils/embeds.js";
 
 export const supporterRoleListener = {
@@ -19,9 +19,8 @@ export const supporterRoleListener = {
     oldMember: GuildMember | PartialGuildMember,
     newMember: GuildMember
   ) {
-    const supporters = config.supporters;
-    if (!supporters?.enabled) return;
-    if (newMember.guild.id !== config.guildId) return;
+    if (newMember.guild.id !== mainSetting("guildId")) return;
+    const supporterRoles = mainSetting("supporterRoles") ?? {};
 
     const oldRoles = new Set(oldMember.roles.cache.keys());
     const addedRoles: string[] = [];
@@ -32,7 +31,7 @@ export const supporterRoleListener = {
 
     const matchedTiers: { roleId: string; tier: string }[] = [];
     for (const roleId of addedRoles) {
-      const tier = supporters.roles[roleId];
+      const tier = supporterRoles[roleId];
       if (tier) matchedTiers.push({ roleId, tier });
     }
     if (matchedTiers.length === 0) return;
@@ -54,22 +53,20 @@ export const supporterRoleListener = {
         console.log(
           `[Supporters] Claimed ${tier} for ${newMember.id} (txn ${result.kofiTransactionId})`
         );
-        if (supporters.notifyDmOnClaim) {
-          try {
-            await newMember.send(
-              `Thanks for supporting AccSaber! Your **${tier}** tier is active. Visit your profile to equip your new items.`
+        try {
+          await newMember.send(
+            `Thanks for supporting AccSaber! Your **${tier}** tier is active. Visit your profile to equip your new items.`
+          );
+        } catch (err) {
+          if (isDmBlocked(err)) {
+            console.info(
+              `[Supporters] DMs closed for ${newMember.id}; skipped claim notice`
             );
-          } catch (err) {
-            if (isDmBlocked(err)) {
-              console.info(
-                `[Supporters] DMs closed for ${newMember.id}; skipped claim notice`
-              );
-            } else {
-              console.warn(
-                `[Supporters] Could not DM ${newMember.id} after claim:`,
-                err
-              );
-            }
+          } else {
+            console.warn(
+              `[Supporters] Could not DM ${newMember.id} after claim:`,
+              err
+            );
           }
         }
       } catch (err) {
@@ -77,7 +74,7 @@ export const supporterRoleListener = {
           console.info(
             `[Supporters] Discord ${newMember.id} not linked; cannot claim ${tier}`
           );
-          if (supporters.notifyDmOnUnlinked && !dmSent) {
+          if (!dmSent) {
             dmSent = true;
             try {
               await newMember.send(

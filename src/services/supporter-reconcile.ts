@@ -5,7 +5,7 @@ import {
   type SupporterTierCode,
 } from "../api/supporters.js";
 import type { ArBot } from "../client.js";
-import { config } from "../config.js";
+import { mainSetting } from "../db.js";
 
 export interface ReconcileSummary {
   scanned: number;
@@ -35,16 +35,16 @@ export async function reconcileSupporterRoles(
     errors: 0,
   };
 
-  const supporters = config.supporters;
-  if (!supporters?.enabled) {
+  const guildId = mainSetting("guildId");
+  if (!guildId || !client.granted.seesMembers) {
     console.warn("[Reconcile] Supporters not enabled, skipping");
     return summary;
   }
 
-  const guild = await client.guilds.fetch(config.guildId);
+  const guild = await client.guilds.fetch(guildId);
   await guild.members.fetch();
 
-  for (const [roleId, tierName] of Object.entries(supporters.roles)) {
+  for (const [roleId, tierName] of Object.entries(mainSetting("supporterRoles") ?? {})) {
     const role = await guild.roles.fetch(roleId).catch(() => null);
     if (!role) {
       console.warn(`[Reconcile] Role ${roleId} (${tierName}) not found`);
@@ -90,7 +90,7 @@ export async function reconcileSupporterRoles(
         if (options?.dmOnRevoke) {
           try {
             await member.send(
-              "Your AccSaber supporter tier has lapsed. Your items are yours to keep. Thanks for the support."
+              "Your AccSaber supporter tier has lapsed. Your items are yours to keep. Thanks for the support! <3"
             );
           } catch (dmErr) {
             console.warn(

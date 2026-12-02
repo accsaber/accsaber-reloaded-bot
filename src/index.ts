@@ -1,15 +1,18 @@
 import "dotenv/config";
-import { ArBot } from "./client.js";
+import { createClient } from "./client.js";
 import commands from "./commands/index.js";
+import { requireEnv } from "./env.js";
 import { registerEvents } from "./events/index.js";
 
-const client = new ArBot();
-client.commands = commands;
-registerEvents(client);
-
-const token = process.env.BOT_TOKEN;
-if (!token) {
-  throw new Error("BOT_TOKEN environment variable is required");
+async function main(): Promise<void> {
+  const token = requireEnv("BOT_TOKEN");
+  const client = await createClient(token);
+  client.commands = commands;
+  registerEvents(client);
+  await client.login(token);
 }
 
-client.login(token);
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

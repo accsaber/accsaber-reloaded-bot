@@ -1,11 +1,12 @@
 import {
+  InteractionContextType,
   MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from "discord.js";
 import type { ArBot } from "../client.js";
 import type { Command } from "../client.js";
-import { config } from "../config.js";
+import { requireMainAdmin } from "../utils/main-admin.js";
 import {
   formatReconcileSummary,
   reconcileSupporterRoles,
@@ -13,11 +14,12 @@ import {
 import { errorEmbed, successEmbed } from "../utils/embeds.js";
 
 const supporters: Command = {
+  mainOnly: true,
   data: new SlashCommandBuilder()
     .setName("supporters")
     .setDescription("Supporter management commands.")
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-    .setDMPermission(false)
+    .setContexts(InteractionContextType.Guild)
     .addSubcommand((sub) =>
       sub
         .setName("reconcile")
@@ -29,30 +31,7 @@ const supporters: Command = {
   async execute(interaction) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-    const adminRoleIds = config.supporters?.adminRoleIds ?? [];
-    if (adminRoleIds.length > 0) {
-      const member = interaction.member;
-      const memberRoles =
-        member && "roles" in member
-          ? typeof member.roles === "object" && "cache" in member.roles
-            ? Array.from(member.roles.cache.keys())
-            : Array.isArray(member.roles)
-              ? member.roles
-              : []
-          : [];
-      const hasRole = adminRoleIds.some((r) => memberRoles.includes(r));
-      if (!hasRole) {
-        await interaction.editReply({
-          embeds: [
-            errorEmbed(
-              "Not Allowed",
-              "You do not have permission to use this command."
-            ),
-          ],
-        });
-        return;
-      }
-    }
+    if (!(await requireMainAdmin(interaction))) return;
 
     const sub = interaction.options.getSubcommand(true);
     if (sub !== "reconcile") {

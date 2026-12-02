@@ -1,6 +1,8 @@
 import type { ArBot } from "../client.js";
 import interactionCreate from "./interaction-create.js";
 import { messageReactionAdd, messageReactionRemove } from "./reaction-roles.js";
+import { channelDelete, guildDelete } from "./guilds.js";
+import { messageCreate, messageUpdate } from "./messages.js";
 import ready from "./ready.js";
 import { supporterRoleListener } from "./supporter-roles.js";
 
@@ -16,6 +18,10 @@ const events: BotEvent[] = [
   messageReactionAdd,
   messageReactionRemove,
   supporterRoleListener,
+  messageCreate,
+  messageUpdate,
+  guildDelete,
+  channelDelete,
 ];
 
 export function registerEvents(client: ArBot): void {
