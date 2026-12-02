@@ -46,6 +46,8 @@ const SCOPE_LABEL: Record<Scope, string> = {
   everyone: "Everyone on AccSaber",
 };
 
+const FEED_CHANNELS = [ChannelType.GuildText, ChannelType.GuildAnnouncement] as const;
+
 const choices = <T extends string>(labels: Record<T, string>, keys: readonly T[]) =>
   keys.map((key) => ({ name: labels[key], value: key }));
 
@@ -64,10 +66,7 @@ async function describe(target: FeedTarget): Promise<string> {
 
 async function setFeed(interaction: ChatInputCommandInteraction<"cached">): Promise<void> {
   const feed = interaction.options.getString("feed", true) as FeedKey;
-  const channel = interaction.options.getChannel("channel", true, [
-    ChannelType.GuildText,
-    ChannelType.GuildAnnouncement,
-  ]);
+  const channel = interaction.options.getChannel("channel", true, FEED_CHANNELS);
   const current = guildFeeds(interaction.guildId).find(
     (target) => target.feed === feed && target.channelId === channel.id
   );
@@ -174,7 +173,7 @@ const setup: Command = {
             .setName("channel")
             .setDescription("Where it posts")
             .setRequired(true)
-            .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+            .addChannelTypes(...FEED_CHANNELS)
         )
         .addStringOption((option) =>
           option
@@ -204,7 +203,7 @@ const setup: Command = {
           option
             .setName("channel")
             .setDescription("Only turn it off in this channel (default: every channel)")
-            .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+            .addChannelTypes(...FEED_CHANNELS)
         )
     )
     .addSubcommand((sub) => sub.setName("show").setDescription("Show the feeds of this server")),

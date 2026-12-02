@@ -26,7 +26,7 @@ export interface ReactionRoles {
   roles: { emoji: string; roleId: string; label: string }[];
 }
 
-export interface MainSettings {
+interface MainSettings {
   guildId: string;
   supporterRoles: Record<string, string>;
   adminRoleIds: string[];
