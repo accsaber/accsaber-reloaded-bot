@@ -68,7 +68,6 @@ export async function createClient(token: string): Promise<ArBot> {
       ApplicationFlags.GatewayMessageContentLimited,
     ]),
   };
-  console.log(`[Intents] Discord reports application flags ${flags.bitfield}`);
   if (!granted.seesMembers) console.log("[Intents] Server Members is not granted, supporter roles are off");
   if (!granted.readsMessages) {
     console.log("[Intents] Message Content is not granted, Discord messages are not relayed to AccSaber");

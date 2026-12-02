@@ -11,12 +11,16 @@ import { toDiscord, toSite, type SiteMessage } from "./bridged-message.js";
 import type { WebhookHandlers } from "./webhook-receiver.js";
 
 const DIFFICULTY_ID = /ranked-queue\/([0-9a-f-]{36})/i;
+const QUEUE_TAG = "Added to Queue";
+const REJECTED_TAG = "Rejected";
+const QUEUED_STATUSES = ["queue", "qualified", "ranked"];
 
 interface MapRef {
   id: string;
   songName: string;
   songAuthor: string;
   difficulty: string;
+  categoryName: string | null;
 }
 
 interface StatusChange {
@@ -88,8 +92,14 @@ export class HubBridge {
     const thread = await this.forum.threads.fetch(threadId);
     if (!thread) return;
     if (thread.archived) await thread.setArchived(false);
-    if (thread.locked) await thread.setLocked(false);
     const status = change.status.toLowerCase();
+    await thread.edit({
+      locked: false,
+      appliedTags: this.tagIds(
+        change.map.categoryName,
+        change.rejected ? REJECTED_TAG : QUEUED_STATUSES.includes(status) && QUEUE_TAG
+      ),
+    });
     const line = !change.rejected
       ? `This map is now **${status}**.`
       : status === "suggested" || status === "queue"
@@ -97,8 +107,14 @@ export class HubBridge {
         : "This map was removed from ranking.";
     await this.webhook.send({ content: line, threadId, allowedMentions: { parse: [] } });
     if (!change.rejected) return;
-    await thread.setLocked(true);
-    await thread.setArchived(true);
+    await thread.edit({ locked: true, archived: true });
+  }
+
+  private tagIds(...names: (string | null | false)[]): string[] {
+    const wanted = names.filter((name) => typeof name === "string").map((name) => name.toLowerCase());
+    return this.forum.availableTags
+      .filter((tag) => wanted.includes(tag.name.toLowerCase()))
+      .map((tag) => tag.id);
   }
 
   private async onComment(map: MapRef, comment: SiteMessage): Promise<void> {
@@ -112,6 +128,7 @@ export class HubBridge {
     if (known) return known;
     const thread = await this.forum.threads.create({
       name: `${map.songAuthor} - ${map.songName} (${map.difficulty})`.slice(0, 100),
+      appliedTags: this.tagIds(map.categoryName),
       message: {
         content: `${WEBSITE_URL}/ranked-queue/${map.id}\nArbot made this thread automatically when the map got its first comment on AccSaber.`,
         allowedMentions: { parse: [] },
