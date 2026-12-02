@@ -7,6 +7,7 @@ import { WEBHOOK_PORT, WEBHOOK_URL } from "../env.js";
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const MAX_CLOCK_SKEW_SECONDS = 300;
 const MAX_BODY_BYTES = 1_000_000;
+const SUBSCRIBE_RETRY_MS = 60_000;
 
 export type WebhookHandlers = Record<string, (data: unknown) => Promise<void>>;
 
@@ -36,12 +37,13 @@ function receive(req: IncomingMessage, res: ServerResponse, key: KeyObject, hand
   });
   req.on("end", () => {
     const body = Buffer.concat(chunks).toString("utf8");
+    const event = String(req.headers["x-accsaber-event"] ?? "");
     if (req.method !== "POST" || !signed(req, body, key)) {
+      if (event) console.warn(`[Webhooks] Refused a ${event} delivery, its signature or timestamp is wrong`);
       res.writeHead(401).end();
       return;
     }
     res.writeHead(204).end();
-    const event = String(req.headers["x-accsaber-event"]);
     const handler = Object.hasOwn(handlers, event) ? handlers[event] : undefined;
     if (!handler) return;
     Promise.resolve()
@@ -74,6 +76,16 @@ export async function startWebhookReceiver(handlers: WebhookHandlers): Promise<v
   await new Promise<void>((resolve) =>
     createServer((req, res) => receive(req, res, key, handlers)).listen(WEBHOOK_PORT, resolve)
   );
-  await subscribe(Object.keys(handlers));
-  console.log(`[Webhooks] Listening on ${WEBHOOK_PORT} for ${Object.keys(handlers).join(", ")}`);
+  console.log(`[Webhooks] Listening on ${WEBHOOK_PORT}`);
+  subscribeUntilAccepted(Object.keys(handlers));
+}
+
+function subscribeUntilAccepted(events: string[]): void {
+  subscribe(events).then(
+    () => console.log(`[Webhooks] Subscribed to ${events.join(", ")}`),
+    (err) => {
+      console.error("[Webhooks] AccSaber did not accept the webhook, trying again in a minute:", err);
+      setTimeout(() => subscribeUntilAccepted(events), SUBSCRIBE_RETRY_MS);
+    }
+  );
 }
