@@ -68,7 +68,9 @@ async function setFeed(interaction: ChatInputCommandInteraction<"cached">): Prom
     ChannelType.GuildText,
     ChannelType.GuildAnnouncement,
   ]);
-  const current = guildFeeds(interaction.guildId).find((target) => target.feed === feed);
+  const current = guildFeeds(interaction.guildId).find(
+    (target) => target.feed === feed && target.channelId === channel.id
+  );
   const scopeOption = interaction.options.getString("scope") as Scope | null;
   const preset = (interaction.options.getString("preset") ?? current?.preset ?? "normal") as Preset;
   const scope = scopeOption ?? current?.scope ?? defaultScope(feed);
@@ -159,7 +161,7 @@ const setup: Command = {
     .addSubcommand((sub) =>
       sub
         .setName("feed")
-        .setDescription("Send a feed to a channel")
+        .setDescription("Send a feed to a channel, or change it in a channel that already has it")
         .addStringOption((option) =>
           option
             .setName("feed")
@@ -198,6 +200,12 @@ const setup: Command = {
             .setRequired(true)
             .addChoices(...choices(FEED_LABEL, FEEDS))
         )
+        .addChannelOption((option) =>
+          option
+            .setName("channel")
+            .setDescription("Only turn it off in this channel (default: every channel)")
+            .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+        )
     )
     .addSubcommand((sub) => sub.setName("show").setDescription("Show the feeds of this server")),
 
@@ -210,12 +218,14 @@ const setup: Command = {
     if (sub === "show") return show(interaction);
 
     const feed = interaction.options.getString("feed", true) as FeedKey;
-    const removed = removeFeed(interaction.guildId, feed);
+    const channel = interaction.options.getChannel("channel");
+    const removed = removeFeed(interaction.guildId, feed, channel?.id ?? null);
+    const where = channel ? `in ${channel}` : "for this server";
     await interaction.editReply({
       embeds: [
         successEmbed(
           "Feed Off",
-          removed ? `${FEED_LABEL[feed]} is off for this server.` : `${FEED_LABEL[feed]} was already off.`
+          removed > 0 ? `${FEED_LABEL[feed]} is off ${where}.` : `${FEED_LABEL[feed]} was already off ${where}.`
         ),
       ],
     });

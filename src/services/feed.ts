@@ -5,7 +5,7 @@ import {
   type MessageCreateOptions,
 } from "discord.js";
 import WebSocket from "ws";
-import { feedTargets, removeFeed, type FeedKey, type FeedTarget, type Preset } from "../db.js";
+import { feedTargets, removeChannelFeeds, type FeedKey, type FeedTarget, type Preset } from "../db.js";
 import type { PlayerRef } from "../types/api.js";
 import { API_BASE_URL } from "../env.js";
 import { MAX_EVENT_AGE_SECONDS } from "../presets.js";
@@ -88,8 +88,8 @@ async function send(client: Client, target: FeedTarget, message: FeedMessage): P
     await channel.send({ ...message, allowedMentions: { parse: [] } });
   } catch (err) {
     if (err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownChannel) {
-      removeFeed(target.guildId, target.feed);
-      console.log(`[Feed] Channel ${target.channelId} is gone, turned off ${target.feed} for ${target.guildId}`);
+      removeChannelFeeds(target.channelId);
+      console.log(`[Feed] Channel ${target.channelId} is gone, turned off its feeds for ${target.guildId}`);
       return;
     }
     console.error(`[Feed] Could not send ${target.feed} to ${target.channelId}:`, err);

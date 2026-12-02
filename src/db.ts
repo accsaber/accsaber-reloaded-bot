@@ -121,6 +121,20 @@ const MIGRATIONS = [
    INSERT INTO main_settings (key, value) VALUES ${values(
      Object.entries(MAIN_SETTINGS).map(([key, value]) => [key, JSON.stringify(value)])
    )};`,
+  `CREATE TABLE guild_feeds_by_channel (
+     guild_id TEXT NOT NULL,
+     feed TEXT NOT NULL,
+     channel_id TEXT NOT NULL,
+     preset TEXT NOT NULL,
+     scope TEXT NOT NULL,
+     clan_id TEXT,
+     PRIMARY KEY (guild_id, feed, channel_id)
+   ) WITHOUT ROWID;
+   INSERT INTO guild_feeds_by_channel SELECT guild_id, feed, channel_id, preset, scope, clan_id FROM guild_feeds;
+   DROP TABLE guild_feeds;
+   ALTER TABLE guild_feeds_by_channel RENAME TO guild_feeds;
+   CREATE INDEX idx_guild_feeds_feed ON guild_feeds (feed);
+   CREATE INDEX idx_guild_feeds_channel ON guild_feeds (channel_id);`,
 ];
 
 mkdirSync(dirname(DATABASE_PATH), { recursive: true });
@@ -138,10 +152,12 @@ const selectFeedTargets = db.prepare(`SELECT ${FEED_COLUMNS} FROM guild_feeds WH
 const selectGuildFeeds = db.prepare(`SELECT ${FEED_COLUMNS} FROM guild_feeds WHERE guild_id = ?`);
 const upsertFeed = db.prepare(
   `INSERT INTO guild_feeds (guild_id, feed, channel_id, preset, scope, clan_id) VALUES (?, ?, ?, ?, ?, ?)
-   ON CONFLICT (guild_id, feed) DO UPDATE SET
-     channel_id = excluded.channel_id, preset = excluded.preset, scope = excluded.scope, clan_id = excluded.clan_id`
+   ON CONFLICT (guild_id, feed, channel_id) DO UPDATE SET
+     preset = excluded.preset, scope = excluded.scope, clan_id = excluded.clan_id`
 );
-const deleteFeed = db.prepare("DELETE FROM guild_feeds WHERE guild_id = ? AND feed = ?");
+const deleteFeed = db.prepare(
+  "DELETE FROM guild_feeds WHERE guild_id = ? AND feed = ? AND channel_id = COALESCE(?, channel_id)"
+);
 const deleteChannelFeeds = db.prepare("DELETE FROM guild_feeds WHERE channel_id = ?");
 const deleteGuildFeeds = db.prepare("DELETE FROM guild_feeds WHERE guild_id = ?");
 const selectRoles = db.prepare("SELECT key, role_id AS roleId FROM guild_roles WHERE guild_id = ?");
@@ -168,8 +184,8 @@ export function saveFeed(target: FeedTarget): void {
   upsertFeed.run(target.guildId, target.feed, target.channelId, target.preset, target.scope, target.clanId);
 }
 
-export function removeFeed(guildId: string, feed: FeedKey): boolean {
-  return deleteFeed.run(guildId, feed).changes > 0;
+export function removeFeed(guildId: string, feed: FeedKey, channelId: string | null): number {
+  return Number(deleteFeed.run(guildId, feed, channelId).changes);
 }
 
 export function removeChannelFeeds(channelId: string): void {

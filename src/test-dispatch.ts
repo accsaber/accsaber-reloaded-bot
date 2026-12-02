@@ -19,7 +19,7 @@ async function run(): Promise<void> {
 
   const target = (guildId: string, channelId: string, preset: string, scope: string, clanId: string | null = null) =>
     db.saveFeed({ guildId, feed: "crate", channelId, preset, scope, clanId } as never);
-  db.removeFeed(main, "crate");
+  db.removeFeed(main, "crate", null);
   target("quiet-all", "c-quiet", "quiet", "everyone");
   target("normal-all", "c-normal", "normal", "everyone");
   target("clan-a", "c-clan-a", "everything", "clan", "clan-a");
@@ -70,6 +70,12 @@ async function run(): Promise<void> {
   builds = 0;
   assert.deepEqual(await post(EVERYTHING, ["clan-c"]), []);
   assert.equal(builds, 0, "nothing is rendered when no server wants the card");
+
+  target("quiet-all", "c-quiet-2", "everything", "clan", "clan-b");
+  assert.deepEqual(await post(QUIET_UP, ["clan-b"]), ["c-clan-b", "c-normal", "c-quiet", "c-quiet-2"]);
+  assert.deepEqual(await post(EVERYTHING, ["clan-b"]), ["c-clan-b", "c-quiet-2"]);
+  assert.equal(db.removeFeed("quiet-all", "crate", "c-quiet-2"), 1, "one channel is turned off on its own");
+  assert.equal(db.guildFeeds("quiet-all").length, 1);
 
   db.removeGuild("clan-a");
   assert.equal(db.guildFeeds("clan-a").length, 0);

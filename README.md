@@ -7,7 +7,7 @@ Want AccSaber scores, milestones and your clan chat in your own Discord server? 
 You need the Manage Server permission for all of this.
 
 1. Invite Arbot and let it have View Channels, Send Messages, Attach Files, Manage Roles and Manage Webhooks.
-2. Use `/setup feed` for every feed you want and pick the channel it posts in.
+2. Use `/setup feed` for every feed you want and pick the channel it posts in. You can put the same feed in more than one channel and give each channel its own preset and scope.
 3. Use `/roles create` if you want level roles. It makes the 16 tier roles and if you already have a role with the right name it just uses that one.
 4. Use `/relay clan` in a channel and your clan chat shows up there.
 
@@ -20,7 +20,7 @@ Nobody links their account through the bot. You sign in at https://accsaber.com 
 | `/get` | Everyone | Shows a player's profile card |
 | `/update` | Everyone | Gives you the level role for the level you're at right now |
 | `/setup feed` | Manage Server | Posts a feed in a channel with the preset and scope you pick |
-| `/setup off` | Manage Server | Turns a feed off |
+| `/setup off` | Manage Server | Turns a feed off in one channel or in all of them if you don't pick one |
 | `/setup show` | Manage Server | Shows every feed your server has on |
 | `/roles create` | Manage Server | Makes the 16 level roles or uses the ones you already have |
 | `/roles set` | Manage Server | Uses one of your own roles for a tier or for linked players |
@@ -37,7 +37,7 @@ If you only want commands in some channels, that's in Server Settings, Integrati
 
 ## Feeds, presets and scopes
 
-There are six feeds (scores, milestones, missions, crates, campaigns and clans) and each one gets its own channel, preset and scope.
+There are six feeds (scores, milestones, missions, crates, campaigns and clans) and every channel you put a feed in gets its own preset and scope. So you can have scores on Quiet for everyone in one channel and on Everything for your clan in another.
 
 A preset is how much a feed posts.
 

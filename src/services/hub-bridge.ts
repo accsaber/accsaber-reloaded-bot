@@ -16,11 +16,7 @@ interface MapRef {
   id: string;
   songName: string;
   songAuthor: string;
-  mapAuthor: string;
   difficulty: string;
-  categoryName: string | null;
-  cdnCoverUrl: string | null;
-  coverUrl: string | null;
 }
 
 interface StatusChange {
@@ -87,13 +83,22 @@ export class HubBridge {
   }
 
   private async onStatus(change: StatusChange): Promise<void> {
-    const known = this.threads.has(change.map.id);
-    const threadId = await this.threadFor(change.map);
-    if (!known && !change.rejected) return;
-    const line = change.rejected
-      ? "This map was removed from ranking."
-      : `This map is now **${change.status.toLowerCase()}**.`;
+    const threadId = this.threads.get(change.map.id);
+    if (!threadId) return;
+    const thread = await this.forum.threads.fetch(threadId);
+    if (!thread) return;
+    if (thread.archived) await thread.setArchived(false);
+    if (thread.locked) await thread.setLocked(false);
+    const status = change.status.toLowerCase();
+    const line = !change.rejected
+      ? `This map is now **${status}**.`
+      : status === "suggested" || status === "queue"
+        ? "This map was rejected."
+        : "This map was removed from ranking.";
     await this.webhook.send({ content: line, threadId, allowedMentions: { parse: [] } });
+    if (!change.rejected) return;
+    await thread.setLocked(true);
+    await thread.setArchived(true);
   }
 
   private async onComment(map: MapRef, comment: SiteMessage): Promise<void> {
@@ -105,19 +110,10 @@ export class HubBridge {
   private async threadFor(map: MapRef): Promise<string> {
     const known = this.threads.get(map.id);
     if (known) return known;
-    const category = map.categoryName ? ` · ${map.categoryName}` : "";
-    const cover = map.cdnCoverUrl ?? map.coverUrl;
     const thread = await this.forum.threads.create({
-      name: `${map.songName} (${map.difficulty})`.slice(0, 100),
+      name: `${map.songAuthor} - ${map.songName} (${map.difficulty})`.slice(0, 100),
       message: {
-        content: [
-          `**${map.songName}** by ${map.songAuthor}, mapped by ${map.mapAuthor}`,
-          `${map.difficulty}${category}`,
-          `${WEBSITE_URL}/ranked-queue/${map.id}`,
-          cover,
-        ]
-          .filter(Boolean)
-          .join("\n"),
+        content: `${WEBSITE_URL}/ranked-queue/${map.id}\nArbot made this thread automatically when the map got its first comment on AccSaber.`,
         allowedMentions: { parse: [] },
       },
     });
