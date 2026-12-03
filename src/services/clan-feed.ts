@@ -213,9 +213,8 @@ function leveledUp({ clan, level, unlocks }: ClanLeveledUpResponse): ClanPost {
       headerTitle: `Reached level ${level}!`,
       accent: clanColor(clan),
       icon: "trophy",
-      label: "Clan level",
-      title: `Level ${level}`,
-      description: unlocked.length > 0 ? `Unlocked ${unlocked.join(", ")}` : undefined,
+      label: unlocked.length > 0 ? "Unlocked" : "",
+      title: unlocked.length > 0 ? unlocked.join(", ") : "New clan level",
     },
     link: { label: "Clan", url: clanUrl(clan) },
   };

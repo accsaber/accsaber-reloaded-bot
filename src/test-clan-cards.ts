@@ -190,7 +190,8 @@ assert.equal(mission.value?.amount, 600);
 assert.equal(left.headerTitle, "A member left");
 assert.equal(left.title, "under_score");
 assert.equal(leveled.headerTitle, "Reached level 5!");
-assert.equal(leveled.description, "Unlocked +2 member slots, Category Turf, Rampart");
+assert.equal(leveled.title, "+2 member slots, Category Turf, Rampart");
+assert.equal(leveled.label, "Unlocked");
 
 console.log("clan feed checks passed");
 
