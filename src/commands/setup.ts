@@ -58,7 +58,10 @@ function defaultScope(feed: FeedKey): Scope {
 async function describe(target: FeedTarget): Promise<string> {
   let scope = SCOPE_LABEL[target.scope].toLowerCase();
   if (target.scope === "clan") {
-    const clan = await apiGet<PublicClanResponse>(`/clans/${target.clanId}`).catch(() => null);
+    const clan = await apiGet<{ clan: PublicClanResponse }>(`/clans/${target.clanId}`).then(
+      (found) => found.clan,
+      () => null
+    );
     scope = clan ? `[${clan.tag}] ${clan.name}` : "one clan";
   }
   return `**${FEED_LABEL[target.feed]}** in <#${target.channelId}>, ${target.preset}, ${scope}`;
