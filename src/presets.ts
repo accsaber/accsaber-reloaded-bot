@@ -22,8 +22,12 @@ export const CLAN_PRESETS: Record<string, readonly Preset[]> = {
   alliance_formed: NORMAL_UP,
   alliance_ended: NORMAL_UP,
   rival_declared: NORMAL_UP,
+  leveled_up: NORMAL_UP,
   clan_founded: EVERYTHING,
   war_break: EVERYTHING,
+  mission_completed: EVERYTHING,
+  member_joined: EVERYTHING,
+  member_left: EVERYTHING,
 };
 
 export const SCORE_RULES: ScoreFeedRules = {

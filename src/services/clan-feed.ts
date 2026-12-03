@@ -9,6 +9,9 @@ import { CLAN_PRESETS } from "../presets.js";
 import type {
   ClanArena,
   ClanFeedFrame,
+  ClanLeveledUpResponse,
+  ClanMemberChangeResponse,
+  ClanMissionCompletedResponse,
   ClanRuleset,
   ClanSeasonClosedResponse,
   ClanWarHitResponse,
@@ -164,6 +167,60 @@ function warBreak(hit: ClanWarHitResponse, warId: string): ClanPost {
   };
 }
 
+function missionCompleted({ clan, mission, contributors }: ClanMissionCompletedResponse): ClanPost {
+  const top = contributors.slice(0, 3).map((row) => row.player.name);
+  return {
+    card: {
+      ...clanHeader(clan),
+      headerTitle: "Clan mission complete!",
+      accent: clanColor(clan),
+      icon: "target",
+      label: "Clan mission",
+      title: mission.name,
+      description: top.length > 0 ? `Top contributors: ${top.join(", ")}` : undefined,
+      value: mission.clanXpReward ? { amount: mission.clanXpReward, unit: "clan XP" } : undefined,
+    },
+    link: { label: "Clan", url: clanUrl(clan) },
+  };
+}
+
+function memberChanged(type: "member_joined" | "member_left", { clan, player }: ClanMemberChangeResponse): ClanPost {
+  const joined = type === "member_joined";
+  return {
+    card: {
+      ...clanHeader(clan),
+      headerTitle: joined ? "New member!" : "A member left",
+      accent: joined ? clanColor(clan) : NEUTRAL,
+      icon: "flag",
+      coverUrl: player.cdnAvatarUrl ?? player.avatarUrl,
+      label: joined ? "Joined" : "Left",
+      title: player.name,
+    },
+    link: { label: "Player", url: `${WEBSITE_URL}/players/${player.id}` },
+  };
+}
+
+function leveledUp({ clan, level, unlocks }: ClanLeveledUpResponse): ClanPost {
+  const unlocked = [
+    ...Object.entries(unlocks.capacities).map(([capacity, amount]) => `+${amount} ${capacity.replace(/_/g, " ")}`),
+    ...unlocks.arenas.map((arena) => ARENA_LABEL[arena]),
+    ...unlocks.rulesets.map((ruleset) => RULESET_LABEL[ruleset]),
+    ...unlocks.cosmetics.map((item) => item.name),
+  ];
+  return {
+    card: {
+      ...clanHeader(clan),
+      headerTitle: `Reached level ${level}!`,
+      accent: clanColor(clan),
+      icon: "trophy",
+      label: "Clan level",
+      title: `Level ${level}`,
+      description: unlocked.length > 0 ? `Unlocked ${unlocked.join(", ")}` : undefined,
+    },
+    link: { label: "Clan", url: clanUrl(clan) },
+  };
+}
+
 function seasonClosed(closed: ClanSeasonClosedResponse): ClanPost {
   const [first, ...rest] = [...closed.top].sort((a, b) => a.rank - b.rank).slice(0, 3);
   const link = {
@@ -256,6 +313,13 @@ export function buildClanPost(frame: ClanFeedFrame): ClanPost {
     }
     case "season_closed":
       return seasonClosed(frame.data);
+    case "mission_completed":
+      return missionCompleted(frame.data);
+    case "member_joined":
+    case "member_left":
+      return memberChanged(frame.type, frame.data);
+    case "leveled_up":
+      return leveledUp(frame.data);
   }
 }
 
@@ -268,6 +332,11 @@ function involvedClanIds(frame: ClanFeedFrame): (string | undefined)[] {
       return [frame.data.attacker.clan?.id, frame.data.victim.clan?.id];
     case "season_closed":
       return [];
+    case "mission_completed":
+    case "member_joined":
+    case "member_left":
+    case "leveled_up":
+      return [frame.data.clan.id];
     default:
       return frame.data.map((clan) => clan.id);
   }

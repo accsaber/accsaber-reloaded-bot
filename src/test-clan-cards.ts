@@ -125,6 +125,34 @@ const frames: { name: string; raw: unknown }[] = [
       },
     },
   },
+  {
+    name: "mission-completed",
+    raw: {
+      type: "mission_completed",
+      warId: null,
+      data: {
+        clan: ATK,
+        mission: { name: "Score 40 times", clanXpReward: 600 },
+        contributors: [{ player: player("1", "Tiku", ATK) }, { player: player("2", "under_score", ATK) }],
+      },
+    },
+  },
+  {
+    name: "member-left",
+    raw: { type: "member_left", warId: null, data: { clan: ATK, player: player("2", "under_score", ATK) } },
+  },
+  {
+    name: "leveled-up",
+    raw: {
+      type: "leveled_up",
+      warId: null,
+      data: {
+        clan: ATK,
+        level: 5,
+        unlocks: { capacities: { member_slots: 2 }, arenas: ["category_turf"], rulesets: [], cosmetics: [{ name: "Rampart" }] },
+      },
+    },
+  },
 ];
 
 assert.equal(parseClanFrame({ type: "war", warId: "w1", data: {} }), null);
@@ -137,7 +165,9 @@ const posts = frames.map(({ raw }) => {
   return buildClanPost(frame);
 });
 
-const [declared, atkWon, defWon, drawn, , , , broke, founded, , , , season] = posts.map((p) => p.card);
+const [declared, atkWon, defWon, drawn, , , , broke, founded, , , , season, mission, left, leveled] = posts.map(
+  (p) => p.card
+);
 assert.equal(declared.headerTitle, "Declared war on [AK]!");
 assert.equal(declared.accent, "#ff2e92");
 assert.equal(declared.value?.amount, 1499.6);
@@ -154,6 +184,13 @@ assert.equal(posts[8].link.url, "https://accsaber.com/clans/neon-blades");
 assert.equal(season.header.name, "[NB] Neon Blades");
 assert.equal(season.value?.amount, 12345.5);
 assert.equal(season.description, "#2 [AK] Acc [Kings] 9,000, #3 [AK] Acc [Kings] 100");
+assert.equal(mission.title, "Score 40 times");
+assert.equal(mission.description, "Top contributors: Tiku, under_score");
+assert.equal(mission.value?.amount, 600);
+assert.equal(left.headerTitle, "A member left");
+assert.equal(left.title, "under_score");
+assert.equal(leveled.headerTitle, "Reached level 5!");
+assert.equal(leveled.description, "Unlocked +2 member slots, Category Turf, Rampart");
 
 console.log("clan feed checks passed");
 

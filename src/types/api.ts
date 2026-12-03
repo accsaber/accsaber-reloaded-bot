@@ -609,4 +609,29 @@ export type ClanFeedFrame =
       warId: null;
       data: PublicClanResponse[];
     }
-  | { type: "season_closed"; warId: null; data: ClanSeasonClosedResponse };
+  | { type: "season_closed"; warId: null; data: ClanSeasonClosedResponse }
+  | { type: "mission_completed"; warId: null; data: ClanMissionCompletedResponse }
+  | { type: "member_joined" | "member_left"; warId: null; data: ClanMemberChangeResponse }
+  | { type: "leveled_up"; warId: null; data: ClanLeveledUpResponse };
+
+export interface ClanMemberChangeResponse {
+  clan: PublicClanResponse;
+  player: PlayerRef;
+}
+
+export interface ClanLeveledUpResponse {
+  clan: PublicClanResponse;
+  level: number;
+  unlocks: {
+    capacities: Record<string, number>;
+    arenas: ClanArena[];
+    rulesets: ClanRuleset[];
+    cosmetics: { name: string }[];
+  };
+}
+
+export interface ClanMissionCompletedResponse {
+  clan: PublicClanResponse;
+  mission: { name: string; clanXpReward: number | null };
+  contributors: { player: PlayerRef }[];
+}

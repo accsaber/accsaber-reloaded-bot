@@ -44,8 +44,8 @@ A preset is how much a feed posts.
 | Preset | What it posts |
 |--------|---------------|
 | Quiet | #1 on a map, getting into the top 10 or top 25, first-ever milestones, finished milestone sets, finished campaigns, mythic crate pulls, wars ending and seasons closing |
-| Normal | All of Quiet plus AP thresholds, big scores, underdog plays, rank climbs up to top 300, 115 streaks, rare and diamond milestones, extreme missions, legendary crate pulls, campaign checkpoints, wars, alliances and rivalries |
-| Everything | All of Normal plus every new best, milestone, mission and crate, new clans and guard breaks |
+| Normal | All of Quiet plus AP thresholds, big scores, underdog plays, rank climbs up to top 300, 115 streaks, rare and diamond milestones, extreme missions, legendary crate pulls, campaign checkpoints, wars, alliances, rivalries and clan level ups |
+| Everything | All of Normal plus every new best, milestone, mission and crate, new clans, guard breaks, finished clan missions and players joining or leaving a clan |
 
 A scope is whose events you get.
 
