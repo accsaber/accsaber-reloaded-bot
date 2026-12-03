@@ -60,10 +60,10 @@ async function subscribe(events: string[]): Promise<void> {
     hook.events.length === events.length &&
     events.every((event) => hook.events.includes(event));
   if (existing.some(wanted)) return;
+  await apiPost(path, { url: WEBHOOK_URL, events }, { asApplication: true });
   for (const stale of existing) {
     await apiDelete(`${path}/${stale.id}`, { asApplication: true });
   }
-  await apiPost(path, { url: WEBHOOK_URL, events }, { asApplication: true });
 }
 
 export async function startWebhookReceiver(handlers: WebhookHandlers): Promise<void> {

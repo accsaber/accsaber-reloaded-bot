@@ -6,6 +6,7 @@ import {
 } from "discord.js";
 import { apiPost } from "../api/client.js";
 import type { ArBot } from "../client.js";
+import { formatDifficulty } from "../utils/canvas-utils.js";
 import { WEBSITE_URL } from "../utils/embeds.js";
 import { toDiscord, toSite, type SiteMessage } from "./bridged-message.js";
 import type { WebhookHandlers } from "./webhook-receiver.js";
@@ -27,6 +28,23 @@ interface StatusChange {
   map: MapRef;
   status: string;
   rejected: boolean;
+  reason: string | null;
+}
+
+interface VoteCast {
+  map: MapRef;
+  vote: string;
+  reason: string | null;
+  updated: boolean;
+  rating: number;
+}
+
+function titled(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+}
+
+function quoted(label: string, reason: string | null | undefined): string {
+  return reason?.trim() ? `${label} "${reason.trim()}"` : "";
 }
 
 export class HubBridge {
@@ -57,6 +75,7 @@ export class HubBridge {
   handlers(): WebhookHandlers {
     return {
       "map.status.changed": (data) => this.onStatus(data as StatusChange),
+      "map.vote.cast": (data) => this.onVote(data as VoteCast),
       "map.comment.created": (data) => {
         const { map, comment } = data as { map: MapRef; comment: SiteMessage };
         return this.onComment(map, comment);
@@ -100,14 +119,28 @@ export class HubBridge {
         change.rejected ? REJECTED_TAG : QUEUED_STATUSES.includes(status) && QUEUE_TAG
       ),
     });
-    const line = !change.rejected
-      ? `This map is now **${status}**.`
+    const label = !change.rejected
+      ? titled(status)
       : status === "suggested" || status === "queue"
-        ? "This map was rejected."
-        : "This map was removed from ranking.";
-    await this.webhook.send({ content: line, threadId, allowedMentions: { parse: [] } });
+        ? "Rejected"
+        : "Removed from ranking";
+    const reason = change.rejected ? quoted(" Reason:", change.reason) : "";
+    await this.say(threadId, `Status of map changed to **${label}**.${reason}`);
     if (!change.rejected) return;
     await thread.edit({ locked: true, archived: true });
+  }
+
+  private async onVote(cast: VoteCast): Promise<void> {
+    const threadId = this.threads.get(cast.map.id);
+    if (!threadId) return;
+    const vote = `**${titled(cast.vote)}**`;
+    const lead = cast.updated ? `Anonymous vote changed to ${vote}` : `Anonymous ${vote}`;
+    const rating = `${cast.rating > 0 ? "+" : ""}${cast.rating}`;
+    await this.say(threadId, `${lead}${quoted(":", cast.reason)} Current Rating: **${rating}**`);
+  }
+
+  private async say(threadId: string, content: string): Promise<void> {
+    await this.webhook.send({ content: content.slice(0, 2000), threadId, allowedMentions: { parse: [] } });
   }
 
   private tagIds(...names: (string | null | false)[]): string[] {
@@ -127,7 +160,7 @@ export class HubBridge {
     const known = this.threads.get(map.id);
     if (known) return known;
     const thread = await this.forum.threads.create({
-      name: `${map.songAuthor} - ${map.songName} (${map.difficulty})`.slice(0, 100),
+      name: `${map.songAuthor} - ${map.songName} (${formatDifficulty(map.difficulty)})`.slice(0, 100),
       appliedTags: this.tagIds(map.categoryName),
       message: {
         content: `${WEBSITE_URL}/ranked-queue/${map.id}\nArbot made this thread automatically when the map got its first comment on AccSaber.`,

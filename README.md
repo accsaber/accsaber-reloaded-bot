@@ -102,7 +102,7 @@ Feeds, `/setup`, `/roles`, `/get` and `/update` don't need any privileged intent
 
 Supporter roles, the reaction role message and the ranking hub forum are only a thing in the AccSaber server. `/assign`, `/supporters` and `/main` are registered there and nowhere else and `/main` is how you change their roles and channels.
 
-The ranking hub forum gets one thread per map difficulty the first time someone comments on it on the site and comments go both ways after that.
+The ranking hub forum gets one thread per map difficulty the first time someone comments on it on the site and comments go both ways after that. Arbot also posts in the thread when the map's status changes and when someone on the ranking team votes on it while it's in queue.
 
 Arbot's AccSaber application needs the scopes `supporters.manage`, `maps.comments.bridge`, `notifications.relay` and `chats.relay`.
 
