@@ -139,13 +139,15 @@ export class HubBridge {
     if (!thread) return;
     if (thread.archived) await thread.setArchived(false);
     const status = change.status.toLowerCase();
-    await thread.edit({
-      locked: false,
-      appliedTags: this.tagIds(
-        change.map.categoryName,
-        change.rejected ? REJECTED_TAG : QUEUED_STATUSES.includes(status) && QUEUE_TAG
-      ),
-    });
+    await thread
+      .edit({
+        locked: false,
+        appliedTags: this.tagIds(
+          change.map.categoryName,
+          change.rejected ? REJECTED_TAG : QUEUED_STATUSES.includes(status) && QUEUE_TAG
+        ),
+      })
+      .catch((err) => console.error(`[HubBridge] Could not retag thread ${threadId}:`, err));
     const label = !change.rejected
       ? titled(status)
       : status === "suggested" || status === "queue"
