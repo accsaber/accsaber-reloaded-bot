@@ -4,14 +4,14 @@ import {
   type Message,
   type Webhook,
 } from "discord.js";
-import { apiPost } from "../api/client.js";
+import { apiGet, apiPost } from "../api/client.js";
 import type { ArBot } from "../client.js";
 import { formatDifficulty } from "../utils/canvas-utils.js";
 import { WEBSITE_URL } from "../utils/embeds.js";
 import { toDiscord, toSite, type SiteMessage } from "./bridged-message.js";
 import type { WebhookHandlers } from "./webhook-receiver.js";
 
-const DIFFICULTY_ID = /ranked-queue\/([0-9a-f-]{36})/i;
+const HUB_LINK = /ranked-queue\/([^\s<>]+)/i;
 const QUEUE_TAG = "Added to Queue";
 const REJECTED_TAG = "Rejected";
 const QUEUED_STATUSES = ["queue", "qualified", "ranked"];
@@ -22,6 +22,15 @@ interface MapRef {
   songAuthor: string;
   difficulty: string;
   categoryName: string | null;
+  beatsaverCode: string | null;
+  characteristic: string;
+}
+
+function hubPath(map: MapRef): string {
+  if (!map.beatsaverCode) return map.id;
+  const query = new URLSearchParams({ difficulty: map.difficulty.toLowerCase().replace(/_/g, "-") });
+  if (map.characteristic.toLowerCase() !== "standard") query.set("characteristic", map.characteristic);
+  return `${map.beatsaverCode}?${query}`.toLowerCase();
 }
 
 interface StatusChange {
@@ -49,6 +58,7 @@ function quoted(label: string, reason: string | null | undefined): string {
 
 export class HubBridge {
   private readonly threads = new Map<string, string>();
+  private readonly paths = new Map<string, string>();
   private readonly difficulties = new Map<string, string>();
   private forum!: ForumChannel;
   private webhook!: Webhook;
@@ -84,10 +94,21 @@ export class HubBridge {
   }
 
   async relayToSite(message: Message): Promise<void> {
-    const difficultyId = this.difficulties.get(message.channelId);
-    const body = difficultyId && toSite(message);
+    const path = this.paths.get(message.channelId);
+    const body = path && toSite(message);
     if (!body) return;
+    const difficultyId = await this.difficultyIn(message.channelId, path);
     await apiPost(`/maps/difficulties/${difficultyId}/comments/bridged`, body, { asApplication: true });
+  }
+
+  private async difficultyIn(threadId: string, path: string): Promise<string> {
+    const known = this.difficulties.get(threadId);
+    if (known) return known;
+    const [code, query = ""] = path.split("?");
+    if (!query) return code;
+    const hub = await apiGet<{ difficulty: { id: string } }>(`/maps/difficulties/by-code/${code}/hub?${query}&size=1`);
+    this.difficulties.set(threadId, hub.difficulty.id);
+    return hub.difficulty.id;
   }
 
   private async indexThreads(): Promise<void> {
@@ -95,18 +116,24 @@ export class HubBridge {
     const archived = await this.forum.threads.fetchArchived({ fetchAll: true });
     for (const thread of [...active.threads.values(), ...archived.threads.values()]) {
       const starter = await thread.fetchStarterMessage().catch(() => null);
-      const id = starter?.content.match(DIFFICULTY_ID)?.[1];
-      if (id) this.remember(id, thread.id);
+      const path = starter?.content.match(HUB_LINK)?.[1];
+      if (path) this.remember(path.toLowerCase(), thread.id);
     }
   }
 
-  private remember(difficultyId: string, threadId: string): void {
-    this.threads.set(difficultyId, threadId);
-    this.difficulties.set(threadId, difficultyId);
+  private remember(path: string, threadId: string): void {
+    this.threads.set(path, threadId);
+    this.paths.set(threadId, path);
+  }
+
+  private threadOf(map: MapRef): string | undefined {
+    const threadId = this.threads.get(hubPath(map));
+    if (threadId) this.difficulties.set(threadId, map.id);
+    return threadId;
   }
 
   private async onStatus(change: StatusChange): Promise<void> {
-    const threadId = this.threads.get(change.map.id);
+    const threadId = this.threadOf(change.map);
     if (!threadId) return;
     const thread = await this.forum.threads.fetch(threadId);
     if (!thread) return;
@@ -131,7 +158,7 @@ export class HubBridge {
   }
 
   private async onVote(cast: VoteCast): Promise<void> {
-    const threadId = this.threads.get(cast.map.id);
+    const threadId = this.threadOf(cast.map);
     if (!threadId) return;
     const vote = `**${titled(cast.vote)}**`;
     const lead = cast.updated ? `Anonymous vote changed to ${vote}` : `Anonymous ${vote}`;
@@ -157,17 +184,18 @@ export class HubBridge {
   }
 
   private async threadFor(map: MapRef): Promise<string> {
-    const known = this.threads.get(map.id);
+    const known = this.threadOf(map);
     if (known) return known;
     const thread = await this.forum.threads.create({
       name: `${map.songAuthor} - ${map.songName} (${formatDifficulty(map.difficulty)})`.slice(0, 100),
       appliedTags: this.tagIds(map.categoryName),
       message: {
-        content: `${WEBSITE_URL}/ranked-queue/${map.id}\nArbot made this thread automatically when the map got its first comment on AccSaber.`,
+        content: `${WEBSITE_URL}/ranked-queue/${hubPath(map)}\nArbot made this thread automatically when the map got its first comment on AccSaber.`,
         allowedMentions: { parse: [] },
       },
     });
-    this.remember(map.id, thread.id);
+    this.remember(hubPath(map), thread.id);
+    this.difficulties.set(thread.id, map.id);
     return thread.id;
   }
 }
