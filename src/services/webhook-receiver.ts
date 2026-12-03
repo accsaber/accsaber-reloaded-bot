@@ -17,6 +17,8 @@ interface Subscription {
   events: string[];
 }
 
+const seenDeliveries = new Map<string, number>();
+
 function signed(req: IncomingMessage, body: string, key: KeyObject): boolean {
   const timestamp = String(req.headers["x-accsaber-timestamp"] ?? "");
   const signature = String(req.headers["x-accsaber-signature"] ?? "");
@@ -24,7 +26,18 @@ function signed(req: IncomingMessage, body: string, key: KeyObject): boolean {
   if (!/^[0-9a-f]{128}$/i.test(signature) || !(age <= MAX_CLOCK_SKEW_SECONDS)) {
     return false;
   }
-  return verify(null, Buffer.from(`${timestamp}.${body}`), key, Buffer.from(signature, "hex"));
+  return verify(null, Buffer.from(`${timestamp}.${WEBHOOK_URL}.${body}`), key, Buffer.from(signature, "hex"));
+}
+
+function firstSeen(deliveryId: string): boolean {
+  const now = Date.now();
+  for (const [id, expires] of seenDeliveries) {
+    if (expires > now) break;
+    seenDeliveries.delete(id);
+  }
+  if (typeof deliveryId !== "string" || seenDeliveries.has(deliveryId)) return false;
+  seenDeliveries.set(deliveryId, now + 2 * MAX_CLOCK_SKEW_SECONDS * 1000);
+  return true;
 }
 
 function receive(req: IncomingMessage, res: ServerResponse, key: KeyObject, handlers: WebhookHandlers): void {
@@ -47,7 +60,10 @@ function receive(req: IncomingMessage, res: ServerResponse, key: KeyObject, hand
     const handler = Object.hasOwn(handlers, event) ? handlers[event] : undefined;
     if (!handler) return;
     Promise.resolve()
-      .then(() => handler((JSON.parse(body) as { data: unknown }).data))
+      .then(() => {
+        const delivery = JSON.parse(body) as { id: string; data: unknown };
+        if (firstSeen(delivery.id)) return handler(delivery.data);
+      })
       .catch((err) => console.error(`[Webhooks] Could not handle ${event}:`, err));
   });
 }
