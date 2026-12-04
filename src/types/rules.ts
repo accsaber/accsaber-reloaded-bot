@@ -66,6 +66,7 @@ export interface ScoreFeedRules {
   topRank: TopRankRules;
   streak: StreakRules;
   everyScore: RankOneRules;
+  topPlay: RankOneRules;
 }
 
 export interface MilestoneFirstRule {

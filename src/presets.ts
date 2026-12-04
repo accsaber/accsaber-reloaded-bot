@@ -88,7 +88,11 @@ export const SCORE_RULES: ScoreFeedRules = {
   },
   everyScore: {
     embedColor: "#6b7280",
-    messageTemplate: "Set a new best of {ap} AP!",
+    messageTemplate: "Set a new best!",
+  },
+  topPlay: {
+    embedColor: "#7ac98c",
+    messageTemplate: "Achieved a new top play in {categoryName}!",
   },
 };
 

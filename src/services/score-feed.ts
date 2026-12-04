@@ -161,11 +161,12 @@ export class ScoreFeed {
 
     if (!cards.some((c) => c.presets.includes("everything"))) {
       const category = await attempt(getCategoryById(score.categoryId), undefined);
+      const rule = category && score.weightedAp === score.ap ? this.cfg.topPlay : this.cfg.everyScore;
       cards.push({
         card: {
           score,
-          title: renderTemplate(this.cfg.everyScore.messageTemplate, commonVars(score, category?.name)),
-          accentColor: this.cfg.everyScore.embedColor,
+          title: renderTemplate(rule.messageTemplate, commonVars(score, category?.name)),
+          accentColor: rule.embedColor,
           category,
         },
         presets: EVERYTHING,
